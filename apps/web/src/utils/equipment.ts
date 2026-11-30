@@ -1,0 +1,135 @@
+import type { EquippedItemState, ItemModKind, RuneMetaItem } from '@poe2-planner/shared';
+
+export const SLOT_LABELS_ZH: Record<string, string> = {
+  'Weapon 1': '主手武器 (武器集 1)',
+  'Weapon 2': '副手 / 盾牌 (武器集 1)',
+  'Weapon 1 Swap': '主手武器 (武器集 2)',
+  'Weapon 2 Swap': '副手 / 盾牌 (武器集 2)',
+  Helmet: '頭部',
+  'Body Armour': '胸甲',
+  Gloves: '手套',
+  Boots: '鞋子',
+  Amulet: '項鍊 (護身符)',
+  'Ring 1': '戒指 1',
+  'Ring 2': '戒指 2',
+  Belt: '腰帶',
+  'Charm 1': '護符 1',
+  'Charm 2': '護符 2',
+  'Charm 3': '護符 3',
+  'Flask 1': '藥劑 1',
+  'Flask 2': '藥劑 2'
+};
+
+export const EXTRA_SLOT_LABELS_ZH: Record<string, string> = {
+  'Ring 3': '戒指 3 (額外戒位)'
+};
+
+export const RARITY_LABELS_ZH: Record<string, string> = {
+  UNIQUE: '傳奇',
+  RARE: '稀有',
+  MAGIC: '魔法',
+  NORMAL: '普通'
+};
+
+export const MOD_KIND_LABELS_ZH: Record<ItemModKind, string> = {
+  implicit: '基底',
+  explicit: '顯性',
+  rune: '符文',
+  enchant: '附魔',
+  fractured: '破裂',
+  desecrated: '褻瀆',
+  mutated: '變異',
+  crafted: '工藝'
+};
+
+export function getModKindBadgeClass(kind?: ItemModKind): string {
+  switch (kind) {
+    case 'rune':
+      return 'border-[#1E4A52] text-[#00E5FF] bg-[#0E1E22]';
+    case 'enchant':
+      return 'border-[#254231] text-[#00E676] bg-[#0F1E16]';
+    case 'fractured':
+      return 'border-[#4D3D1A] text-[#FFD54F] bg-[#1F1A0E]';
+    case 'desecrated':
+      return 'border-[#3A284A] text-[#C89BFF] bg-[#191220]';
+    case 'mutated':
+      return 'border-[#4D2222] text-[#FF7870] bg-[#211111]';
+    case 'implicit':
+      return 'border-[#2A3127] text-[#A8B0A0] bg-[#171A15]';
+    default:
+      return 'border-[#252922] text-[#8E9587] bg-[#141713]';
+  }
+}
+
+export function toProxiedIconUrl(url?: string): string | undefined {
+  if (!url || !url.startsWith('http')) return undefined;
+  try {
+    const parsed = new URL(url);
+    if (parsed.hostname === 'web.poecdn.com') {
+      return `/api/assets/icon?u=${encodeURIComponent(url)}`;
+    }
+  } catch {
+    return undefined;
+  }
+  return url;
+}
+
+export interface ApplicableRuneOption {
+  name: string;
+  nameZhTw: string;
+  type: string;
+  icon?: string;
+  limit?: number;
+  mods: Array<{ en: string; zhTw: string; translated: boolean; bonded?: boolean }>;
+}
+
+export function getValidRunesForSlot(
+  slot: EquippedItemState,
+  runesMeta: RuneMetaItem[]
+): ApplicableRuneOption[] {
+  const baseType = (slot.augmentBaseType || '').toLowerCase();
+  const specificType = (slot.augmentSpecificType || '').toLowerCase();
+  const soulCoreSet = new Set(
+    (slot.augmentSoulCoreTypes ?? []).map((s) => s.toLowerCase())
+  );
+  const restrict = slot.augmentRestrict || '';
+  const rarityUpper = (slot.rarity || '').toUpperCase();
+  const isUnique = rarityUpper === 'UNIQUE' || rarityUpper === 'RELIC';
+  const isJewellery =
+    specificType === 'ring' || specificType === 'amulet' || specificType === 'belt';
+
+  const result: ApplicableRuneOption[] = [];
+  for (const rune of runesMeta) {
+    const matchedMods: ApplicableRuneOption['mods'] = [];
+    let matchedLimit: number | undefined;
+    let matchedType = rune.type;
+
+    for (const sMeta of Object.values(rune.slots)) {
+      const sKey = sMeta.slot.toLowerCase();
+      const slotMatches =
+        sKey === baseType ||
+        sKey === specificType ||
+        (sMeta.type === 'SoulCore' && soulCoreSet.has(sKey));
+      if (!slotMatches) continue;
+      if (restrict && sMeta.type !== restrict) continue;
+      if (isUnique && !sMeta.canSocketInUniqueItems) continue;
+      if (isJewellery && !sMeta.canSocketInJewellery) continue;
+
+      matchedType = sMeta.type;
+      if (sMeta.limit !== undefined) matchedLimit = sMeta.limit;
+      matchedMods.push(...sMeta.mods);
+    }
+
+    if (matchedMods.length > 0) {
+      result.push({
+        name: rune.name,
+        nameZhTw: rune.nameZhTw,
+        type: matchedType,
+        icon: rune.icon,
+        limit: matchedLimit,
+        mods: matchedMods
+      });
+    }
+  }
+  return result;
+}

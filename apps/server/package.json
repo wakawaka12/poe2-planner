@@ -1,0 +1,24 @@
+{
+  "name": "@poe2-planner/server",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "start": "tsx src/index.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fastify/cors": "^10.0.2",
+    "@poe2-planner/build-converter": "workspace:*",
+    "@poe2-planner/i18n-bridge": "workspace:*",
+    "@poe2-planner/pob-worker": "workspace:*",
+    "@poe2-planner/shared": "workspace:*",
+    "fastify": "^5.2.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.3"
+  }
+}

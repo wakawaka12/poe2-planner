@@ -1,0 +1,875 @@
+{
+  "name": "Witch - Blood Mage",
+  "ascendancy": "Witch2",
+  "passives": [
+    {
+      "id": "intelligence44",
+      "weapon_set": 2
+    },
+    "criticals85",
+    "energy_shield9",
+    {
+      "id": "spell_criticals18",
+      "weapon_set": 1
+    },
+    "intelligence60",
+    "jewel_slot1979",
+    "intelligence69",
+    {
+      "id": "intelligence85",
+      "weapon_set": 2
+    },
+    "elemental7",
+    "intelligence53_",
+    "intelligence41__",
+    {
+      "id": "lightning_penetration15_",
+      "weapon_set": 1
+    },
+    "cast_speed10",
+    "criticals10",
+    "AscendancyWitch2Small1",
+    "AscendancyWitch2Small6",
+    "jewel_slot1977",
+    "spell_criticals1",
+    {
+      "id": "lightning21",
+      "weapon_set": 1
+    },
+    "criticals28",
+    "jewel_slot1972",
+    "criticals29",
+    {
+      "id": "lightning_penetration27",
+      "weapon_set": 1
+    },
+    "elemental33",
+    "dexterity47",
+    "criticals86",
+    "attributes3",
+    "witch_sorceress_notable2",
+    {
+      "id": "intelligence79",
+      "weapon_set": 2
+    },
+    "intelligence52",
+    "AscendancyWitch2Notable7",
+    "intelligence45",
+    "strength46",
+    "intelligence72",
+    "elemental39",
+    "criticals84",
+    "criticals35",
+    "intelligence25",
+    "cast_speed2",
+    {
+      "id": "curses8",
+      "weapon_set": 2
+    },
+    {
+      "id": "lightning29",
+      "weapon_set": 1
+    },
+    "energy_shield22",
+    {
+      "id": "spells1",
+      "weapon_set": 1
+    },
+    "criticals52",
+    "cast_speed33",
+    "passive_keystone_blood_magic",
+    "intelligence16",
+    {
+      "id": "spells12",
+      "weapon_set": 1
+    },
+    {
+      "id": "lightning19",
+      "weapon_set": 1
+    },
+    "elemental10",
+    "AscendancyWitch2Notable3",
+    "cast_speed36_",
+    "attributes1",
+    "spells15",
+    "criticals34",
+    {
+      "id": "curses17",
+      "weapon_set": 2
+    },
+    "intelligence71",
+    "criticals83",
+    "intelligence8",
+    {
+      "id": "intelligence84",
+      "weapon_set": 2
+    },
+    "attributes15",
+    {
+      "id": "lightning17",
+      "weapon_set": 1
+    },
+    {
+      "id": "spell_criticals17_",
+      "weapon_set": 1
+    },
+    "dexterity9",
+    "AscendancyWitch2Notable2_",
+    {
+      "id": "lightning_penetration12",
+      "weapon_set": 1
+    },
+    "attributes12",
+    "spells18",
+    "spell_criticals14",
+    "monkelemental3",
+    "intelligence68",
+    "cast_speed15_",
+    "attributes4",
+    "AscendancyWitch2Small7",
+    "spell_criticals2__",
+    "jewel_slot1969",
+    "monkelemental4",
+    "jewel_slot1976",
+    {
+      "id": "spells3",
+      "weapon_set": 1
+    },
+    "witch_sorceress_notable1",
+    "intelligence74",
+    "criticals87",
+    "attributes21",
+    {
+      "id": "curses18",
+      "weapon_set": 2
+    },
+    "dexterity46",
+    "cast_speed1",
+    "elemental6",
+    {
+      "id": "curses6",
+      "weapon_set": 2
+    },
+    {
+      "id": "curses20",
+      "weapon_set": 2
+    },
+    {
+      "id": "area_spells24",
+      "weapon_set": 2
+    },
+    {
+      "id": "criticals53",
+      "weapon_set": 1
+    },
+    "intelligence6",
+    {
+      "id": "area_spells9",
+      "weapon_set": 2
+    },
+    {
+      "id": "curses9",
+      "weapon_set": 2
+    },
+    {
+      "id": "curses19",
+      "weapon_set": 2
+    },
+    "attributes11",
+    "jewel_slot1961",
+    "intelligence67",
+    "criticals89",
+    {
+      "id": "curses15",
+      "weapon_set": 2
+    },
+    {
+      "id": "area_spells11",
+      "weapon_set": 2
+    },
+    {
+      "id": "criticals58",
+      "weapon_set": 1
+    },
+    {
+      "id": "criticals56",
+      "weapon_set": 1
+    },
+    "criticals17",
+    {
+      "id": "curses7",
+      "weapon_set": 2
+    },
+    "dexterity48",
+    {
+      "id": "area_spells8_",
+      "weapon_set": 2
+    },
+    {
+      "id": "intelligence43",
+      "weapon_set": 2
+    },
+    {
+      "id": "lightning20__",
+      "weapon_set": 1
+    },
+    {
+      "id": "spell_criticals5",
+      "weapon_set": 1
+    },
+    {
+      "id": "curses16",
+      "weapon_set": 2
+    },
+    "witch595",
+    "criticals90",
+    {
+      "id": "spell_criticals8",
+      "weapon_set": 1
+    },
+    "AscendancyWitch2Notable8",
+    {
+      "id": "intelligence86",
+      "weapon_set": 2
+    },
+    "criticals40",
+    "AscendancyWitch2Start",
+    {
+      "id": "spell_criticals12_",
+      "weapon_set": 1
+    },
+    "criticals50",
+    "monkelemental2",
+    {
+      "id": "spells33",
+      "weapon_set": 1
+    },
+    "criticals45",
+    "strength47",
+    "energy_shield33_",
+    "spell_criticals3",
+    "energy_shield44",
+    "spell_criticals10",
+    "intelligence56",
+    {
+      "id": "lightning22",
+      "weapon_set": 1
+    },
+    "spell_criticals4",
+    "AscendancyWitch2Notable6",
+    "monkelemental6",
+    "intelligence101_",
+    "AscendancyWitch2Small8",
+    "intelligence59",
+    "intelligence54",
+    "intelligence66",
+    {
+      "id": "curses10",
+      "weapon_set": 2
+    },
+    "intelligence51",
+    "criticals32_",
+    "energy_shield36",
+    "intelligence103",
+    "criticals13",
+    "jewel_slot1971",
+    "dexterity50",
+    "criticals18",
+    "strength48",
+    "intelligence58",
+    "intelligence57",
+    {
+      "id": "spell_criticals15",
+      "weapon_set": 1
+    },
+    {
+      "id": "spell_criticals11_",
+      "weapon_set": 1
+    },
+    "strength44",
+    {
+      "id": "curses21",
+      "weapon_set": 2
+    },
+    "dexterity7",
+    {
+      "id": "criticals54_",
+      "weapon_set": 1
+    }
+  ],
+  "skills": [
+    {
+      "id": "Metadata/Items/Gems/SkillGemSigilOfPower",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemPersistenceTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemSecondWindThree",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemIngenuityTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemArcaneTempoTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemMagnifiedEffectTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemLightningWarp",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemInspirationTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemDomainThree",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemArcaneTempoTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemDissipateTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemOrbOfStorms",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemInspirationTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemOverabundanceTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemArbitersIgnition",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemXophsPyre",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gem/SkillGemElementalWeakness",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemInspirationTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemRitualisticCurse",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemMagnifiedEffectTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemFocusedCurse",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemCursedGround",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemSpark",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemInspirationTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemFork",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemAccelerationThree",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemConsideredCasting",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemEshsRadiance",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemCastOnCritical",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SkillGemArc",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SkillGemComet",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemImpetusTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemDiallasDesire",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemUhtredsAugury",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemArcticArmour",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemFrostNexus",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemGlaciation",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemColdMastery",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemColdPenetration",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemTulsStillness",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemBallLightning",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemInspirationTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemArcaneTempoTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemScattershotTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemAcceleration",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gem/SkillGemAscendancyLifeRemnants",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gem/SupportGemInterlude",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemDissipateTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemKhatalsRejuvenation",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gem/SkillGemSiphonElements",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gem/SupportGemDissipateTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gems/SupportGemColdMastery",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gem/SkillGemTimeOfNeed",
+      "level_interval": [
+        1,
+        100
+      ],
+      "support_skills": [
+        {
+          "id": "Metadata/Items/Gems/SupportGemFastForwardTwo",
+          "level_interval": [
+            1,
+            100
+          ]
+        },
+        {
+          "id": "Metadata/Items/Gem/SupportGemUhtredsOmen",
+          "level_interval": [
+            1,
+            100
+          ]
+        }
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gems/SkillGemSigilOfPower",
+      "level_interval": [
+        1,
+        100
+      ]
+    },
+    {
+      "id": "Metadata/Items/Gem/SkillGemAscendancyLifeRemnants",
+      "level_interval": [
+        1,
+        100
+      ]
+    }
+  ],
+  "inventory_slots": [
+    {
+      "inventory_id": "Gloves1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "RARE: Opulent Gloves (\"Sol Paw\")"
+    },
+    {
+      "inventory_id": "Weapon1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "RARE: Chiming Staff (\"Corpse Cry\")"
+    },
+    {
+      "inventory_id": "Flask1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "MAGIC: Bubbling Ultimate Life Flask of the Ample"
+    },
+    {
+      "inventory_id": "Amulet1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "RARE: Gold Amulet (\"Eagle Medallion\")"
+    },
+    {
+      "inventory_id": "Charm1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "unique_name": "The Fall of the Axe"
+    },
+    {
+      "inventory_id": "Flask1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "MAGIC: Seething Ultimate Mana Flask of the Ample"
+    },
+    {
+      "inventory_id": "Boots1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "RARE: Sekhema Sandals (\"Gloom Spark\")"
+    },
+    {
+      "inventory_id": "Weapon2",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "RARE: Chiming Staff (\"Rapture Call\")"
+    },
+    {
+      "inventory_id": "BodyArmour1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "unique_name": "Atziri's Splendour"
+    },
+    {
+      "inventory_id": "Ring1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "unique_name": "Seed of Cataclysm"
+    },
+    {
+      "inventory_id": "Belt1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "unique_name": "Soul Tether"
+    },
+    {
+      "inventory_id": "Charm1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "unique_name": "Rite of Passage"
+    },
+    {
+      "inventory_id": "Charm1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "MAGIC: Clinician's Thawing Charm of the Brewer"
+    },
+    {
+      "inventory_id": "Helm1",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "unique_name": "The Vertex"
+    },
+    {
+      "inventory_id": "Ring2",
+      "slot_x": 0,
+      "slot_y": 0,
+      "level_interval": [
+        1,
+        100
+      ],
+      "additional_text": "RARE: Gold Ring (\"Ghoul Turn\")"
+    }
+  ]
+}

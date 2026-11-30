@@ -1,0 +1,7 @@
+packages:
+  - 'packages/*'
+  - 'apps/*'
+  - 'vendor/poe2-build-forge/packages/schema'
+  - 'vendor/poe2-build-forge/packages/core'
+allowBuilds:
+  esbuild: true

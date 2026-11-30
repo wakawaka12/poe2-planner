@@ -1,0 +1,18 @@
+# 依赖与构建产物
+node_modules/
+dist/
+*.tsbuildinfo
+
+# 运行时缓存（图标磁盘缓存等，随时可重建）
+data/cache/
+data/*.sqlite
+data/*.sqlite-*
+
+# 第三方源码与本地运行时（体积大，用 scripts/bootstrap.ps1 按固定 commit 拉取）
+vendor/
+tools/
+
+# 编辑器 / 系统
+.DS_Store
+.env
+.env.*

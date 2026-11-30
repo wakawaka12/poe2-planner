@@ -1,0 +1,1066 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ChevronLeft, ChevronRight, Crosshair, Search } from 'lucide-react';
+import type {
+  BuildMutations,
+  BuildState,
+  SocketedJewelState,
+  TreeMetaResponse,
+  TreeNodeView
+} from '@poe2-planner/shared';
+import {
+  expandCnQueryToTerms,
+  formatTerm,
+  matchesExpandedTerms,
+  type TermScriptMode
+} from '../utils/search';
+import { findShortestPathToNode, pruneDisconnectedNodes } from '../utils/treeGraph';
+
+interface PassiveTreeCanvasProps {
+  treeMeta: TreeMetaResponse | null;
+  buildState: BuildState | null;
+  loading: boolean;
+  termMode: TermScriptMode;
+  onMutate: (mutations: BuildMutations) => void;
+  onOpenJewelSocket: (nodeId: number) => void;
+}
+
+type WeaponSetBrush = 0 | 1 | 2;
+
+function resolveNodeDisplay(
+  node: TreeNodeView,
+  className?: string,
+  ascendClassName?: string
+) {
+  const opt =
+    (className ? node.options?.[className] : undefined) ??
+    (ascendClassName ? node.options?.[ascendClassName] : undefined);
+  if (opt) {
+    return {
+      name: opt.name,
+      nameZhTw: opt.nameZhTw,
+      iconIndex: opt.iconIndex ?? node.iconIndex,
+      stats: opt.stats,
+      isClassVariant: true
+    };
+  }
+  return {
+    name: node.name,
+    nameZhTw: node.nameZhTw,
+    iconIndex: node.iconIndex,
+    stats: node.stats,
+    isClassVariant: false
+  };
+}
+
+export function PassiveTreeCanvas({
+  treeMeta,
+  buildState,
+  loading,
+  termMode,
+  onMutate,
+  onOpenJewelSocket
+}: PassiveTreeCanvasProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const [brush, setBrush] = useState<WeaponSetBrush>(0);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [searchCursor, setSearchCursor] = useState(0);
+  const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+
+  // 相机变换：世界坐标 -> 屏幕坐标 = world * scale + offset
+  const cameraRef = useRef({ offsetX: 0, offsetY: 0, scale: 0.032 });
+  const dragRef = useRef<{
+    dragging: boolean;
+    moved: boolean;
+    startX: number;
+    startY: number;
+    origOffsetX: number;
+    origOffsetY: number;
+  }>({
+    dragging: false,
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origOffsetX: 0,
+    origOffsetY: 0
+  });
+  const [renderTick, setRenderTick] = useState(0);
+  const atlasImagesRef = useRef<{
+    active: HTMLImageElement | null;
+    disabled: HTMLImageElement | null;
+  }>({ active: null, disabled: null });
+
+  // 预加载 PoE2 天赋节点图标图集（激活与未激活状态）
+  useEffect(() => {
+    const atlas = treeMeta?.iconAtlas;
+    if (!atlas) return;
+    let alive = true;
+    const activeImg = new Image();
+    const disabledImg = new Image();
+    activeImg.onload = () => {
+      if (alive) setRenderTick((t) => t + 1);
+    };
+    disabledImg.onload = () => {
+      if (alive) setRenderTick((t) => t + 1);
+    };
+    activeImg.src = atlas.activeUrl;
+    disabledImg.src = atlas.disabledUrl;
+    atlasImagesRef.current = { active: activeImg, disabled: disabledImg };
+    return () => {
+      alive = false;
+    };
+  }, [treeMeta?.iconAtlas?.activeUrl, treeMeta?.iconAtlas?.disabledUrl]);
+
+  const nodeById = useMemo(() => {
+    const map = new Map<number, TreeNodeView>();
+    for (const n of treeMeta?.nodes ?? []) {
+      map.set(n.id, n);
+    }
+    return map;
+  }, [treeMeta]);
+
+  const allocatedSet = useMemo(
+    () => new Set<number>(buildState?.tree.nodes ?? []),
+    [buildState]
+  );
+
+  const weaponSetMap = useMemo(() => {
+    const map = new Map<number, 1 | 2>();
+    for (const id of buildState?.tree.weaponSet1Nodes ?? []) map.set(id, 1);
+    for (const id of buildState?.tree.weaponSet2Nodes ?? []) map.set(id, 2);
+    return map;
+  }, [buildState]);
+
+  const jewelByNodeId = useMemo(() => {
+    const map = new Map<number, SocketedJewelState>();
+    for (const j of buildState?.jewels ?? []) {
+      map.set(j.nodeId, j);
+    }
+    return map;
+  }, [buildState]);
+
+  const rootNodeIds = useMemo(() => {
+    if (!treeMeta || !buildState) return [];
+    const cls = treeMeta.classes.find((c) => c.name === buildState.className);
+    const roots: number[] = [];
+    if (cls?.startNodeId) roots.push(cls.startNodeId);
+    // 升华树入口可能和主职业起点分离（包括深渊巫妖等 options 变体升华起点），纳入根校验
+    for (const n of treeMeta.nodes) {
+      const ascMatch =
+        n.ascendancyName === buildState.ascendClassName ||
+        Boolean(n.options?.[buildState.ascendClassName]);
+      if (
+        n.ascendancyName &&
+        ascMatch &&
+        (n.isAscendancyStart ||
+          n.neighbors.some((nb) => {
+            const nbNode = nodeById.get(nb);
+            return nbNode && !nbNode.ascendancyName;
+          }))
+      ) {
+        roots.push(n.id);
+      }
+    }
+    return roots;
+  }, [treeMeta, buildState, nodeById]);
+
+  const matchedIds = useMemo(() => {
+    if (!treeMeta) return new Set<number>();
+    const terms = expandCnQueryToTerms(searchQuery);
+    if (terms.length === 0) return new Set<number>();
+    const hits = new Set<number>();
+    for (const n of treeMeta.nodes) {
+      const disp = resolveNodeDisplay(
+        n,
+        buildState?.className,
+        buildState?.ascendClassName
+      );
+      const statsText = disp.stats.map((s) => `${s.zhTw} ${s.en}`).join(' ');
+      const hay = `${disp.nameZhTw} ${disp.name} ${n.ascendancyName ?? ''} ${statsText}`;
+      if (matchesExpandedTerms(hay, terms)) {
+        hits.add(n.id);
+      }
+    }
+    return hits;
+  }, [treeMeta, searchQuery, buildState?.className, buildState?.ascendClassName]);
+
+  const matchedIdList = useMemo(() => [...matchedIds], [matchedIds]);
+
+  const hoverPath = useMemo(() => {
+    if (hoveredId === null || allocatedSet.has(hoveredId)) return [];
+    return findShortestPathToNode(
+      rootNodeIds,
+      allocatedSet,
+      hoveredId,
+      nodeById,
+      brush,
+      weaponSetMap
+    );
+  }, [hoveredId, allocatedSet, rootNodeIds, nodeById, brush, weaponSetMap]);
+
+  const centerOnWorld = useCallback((wx: number, wy: number, targetScale?: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const s = targetScale ?? cameraRef.current.scale;
+    cameraRef.current = {
+      scale: s,
+      offsetX: rect.width / 2 - wx * s,
+      offsetY: rect.height / 2 - wy * s
+    };
+    setRenderTick((t) => t + 1);
+  }, []);
+
+  // 初次载入时将视角定位到已点重心或职业起点；后续切换职业时自动聚焦至新职业出发点
+  const initializedViewRef = useRef(false);
+  const lastClassNameRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!treeMeta || !buildState) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+
+    if (!initializedViewRef.current) {
+      const targetIds = buildState.tree.nodes.length
+        ? buildState.tree.nodes
+        : rootNodeIds;
+      let cx = 0;
+      let cy = 0;
+      let count = 0;
+      for (const id of targetIds) {
+        const n = nodeById.get(id);
+        if (n) {
+          cx += n.x;
+          cy += n.y;
+          count++;
+        }
+      }
+      if (count > 0) {
+        centerOnWorld(cx / count, cy / count, 0.045);
+      } else {
+        centerOnWorld(0, 0, 0.03);
+      }
+      initializedViewRef.current = true;
+      lastClassNameRef.current = buildState.className;
+      return;
+    }
+
+    if (buildState.className && buildState.className !== lastClassNameRef.current) {
+      lastClassNameRef.current = buildState.className;
+      const cls = treeMeta.classes.find((c) => c.name === buildState.className);
+      const sn = cls?.startNodeId ? nodeById.get(cls.startNodeId) : undefined;
+      if (sn) {
+        centerOnWorld(sn.x, sn.y, Math.max(cameraRef.current.scale, 0.085));
+      }
+    }
+  }, [treeMeta, buildState, rootNodeIds, nodeById, centerOnWorld]);
+
+  const focusSearchHit = (nextIndex: number) => {
+    if (matchedIdList.length === 0) return;
+    const idx = ((nextIndex % matchedIdList.length) + matchedIdList.length) % matchedIdList.length;
+    setSearchCursor(idx);
+    const node = nodeById.get(matchedIdList[idx]);
+    if (node) {
+      centerOnWorld(node.x, node.y, Math.max(cameraRef.current.scale, 0.14));
+    }
+  };
+
+  // Canvas 主绘制循环
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const container = containerRef.current;
+    if (!canvas || !container || !treeMeta) return;
+
+    const draw = () => {
+      const rect = container.getBoundingClientRect();
+      const dpr = window.devicePixelRatio || 1;
+      const w = Math.max(1, Math.floor(rect.width));
+      const h = Math.max(1, Math.floor(rect.height));
+
+      if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
+        canvas.width = Math.floor(w * dpr);
+        canvas.height = Math.floor(h * dpr);
+      }
+
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      ctx.save();
+      ctx.scale(dpr, dpr);
+      ctx.fillStyle = '#0B0C0A';
+      ctx.fillRect(0, 0, w, h);
+
+      // 背景精密工业网格
+      const cam = cameraRef.current;
+      const gridStep = Math.max(40, 2000 * cam.scale);
+      ctx.strokeStyle = '#121510';
+      ctx.lineWidth = 1;
+      const gx0 = ((cam.offsetX % gridStep) + gridStep) % gridStep;
+      const gy0 = ((cam.offsetY % gridStep) + gridStep) % gridStep;
+      ctx.beginPath();
+      for (let gx = gx0; gx < w; gx += gridStep) {
+        ctx.moveTo(gx, 0);
+        ctx.lineTo(gx, h);
+      }
+      for (let gy = gy0; gy < h; gy += gridStep) {
+        ctx.moveTo(0, gy);
+        ctx.lineTo(w, gy);
+      }
+      ctx.stroke();
+
+      const toScreenX = (wx: number) => wx * cam.scale + cam.offsetX;
+      const toScreenY = (wy: number) => wy * cam.scale + cam.offsetY;
+
+      const pathSet = new Set<number>(hoverPath);
+
+      // 1. 绘制连接边（先暗边，再已点高亮边，最后路径预览虚线；保持线宽显著细于节点图标）
+      ctx.lineWidth = Math.max(1, Math.min(4.5, 10 * cam.scale));
+      ctx.strokeStyle = '#252922';
+      ctx.beginPath();
+      for (const [a, b] of treeMeta.edges) {
+        const na = nodeById.get(a);
+        const nb = nodeById.get(b);
+        if (!na || !nb) continue;
+        const x1 = toScreenX(na.x);
+        const y1 = toScreenY(na.y);
+        const x2 = toScreenX(nb.x);
+        const y2 = toScreenY(nb.y);
+        if (
+          (x1 < -50 && x2 < -50) ||
+          (x1 > w + 50 && x2 > w + 50) ||
+          (y1 < -50 && y2 < -50) ||
+          (y1 > h + 50 && y2 > h + 50)
+        ) {
+          continue;
+        }
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+      }
+      ctx.stroke();
+
+      // 已点亮连线
+      const rootSet = new Set(rootNodeIds);
+      for (const [a, b] of treeMeta.edges) {
+        const aOn = allocatedSet.has(a) || rootSet.has(a);
+        const bOn = allocatedSet.has(b) || rootSet.has(b);
+        if (!aOn || !bOn) continue;
+        const na = nodeById.get(a);
+        const nb = nodeById.get(b);
+        if (!na || !nb) continue;
+
+        const ma = weaponSetMap.get(a) ?? 0;
+        const mb = weaponSetMap.get(b) ?? 0;
+        const mode = ma === 2 || mb === 2 ? 2 : ma === 1 || mb === 1 ? 1 : 0;
+
+        ctx.strokeStyle =
+          mode === 1 ? '#00E676' : mode === 2 ? '#FF3B30' : '#FFB800';
+        ctx.lineWidth = Math.max(1.8, Math.min(7, 16 * cam.scale));
+        ctx.beginPath();
+        ctx.moveTo(toScreenX(na.x), toScreenY(na.y));
+        ctx.lineTo(toScreenX(nb.x), toScreenY(nb.y));
+        ctx.stroke();
+      }
+
+      // 悬停预览路径连线
+      if (hoverPath.length > 0) {
+        ctx.save();
+        ctx.setLineDash([4, 4]);
+        ctx.strokeStyle =
+          brush === 1 ? '#00E676' : brush === 2 ? '#FF3B30' : '#FFB800';
+        ctx.lineWidth = Math.max(1.6, Math.min(6, 14 * cam.scale));
+        for (const pid of hoverPath) {
+          const pn = nodeById.get(pid);
+          if (!pn) continue;
+          for (const nbId of pn.neighbors) {
+            if (allocatedSet.has(nbId) || rootSet.has(nbId) || pathSet.has(nbId)) {
+              const nb = nodeById.get(nbId);
+              if (!nb) continue;
+              ctx.beginPath();
+              ctx.moveTo(toScreenX(pn.x), toScreenY(pn.y));
+              ctx.lineTo(toScreenX(nb.x), toScreenY(nb.y));
+              ctx.stroke();
+            }
+          }
+        }
+        ctx.restore();
+      }
+
+      // 2. 绘制节点（缩放足够清晰时叠绘 PoE2 官方圆形图标，缩小时 LOD 退回高对比色点）
+      const atlasMeta = treeMeta.iconAtlas;
+      const activeAtlasImg = atlasImagesRef.current.active;
+      const disabledAtlasImg = atlasImagesRef.current.disabled;
+
+      for (const n of treeMeta.nodes) {
+        const sx = toScreenX(n.x);
+        const sy = toScreenY(n.y);
+        if (sx < -40 || sx > w + 40 || sy < -40 || sy > h + 40) continue;
+
+        const isClassStart = Boolean(n.classesStart && n.classesStart.length > 0);
+        const baseRadius = isClassStart
+          ? 105
+          : n.isKeystone
+            ? 92
+            : n.isNotable || n.isJewelSocket
+              ? 68
+              : 48;
+        const r = Math.max(2.2, baseRadius * cam.scale);
+
+        const isAlloc = allocatedSet.has(n.id) || rootSet.has(n.id);
+        const isPath = pathSet.has(n.id);
+        const isHit = matchedIds.has(n.id);
+        const isHover = hoveredId === n.id;
+        const wsMode = weaponSetMap.get(n.id) ?? 0;
+
+        // 搜索高亮外框
+        if (isHit) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
+          ctx.strokeStyle = '#00E676';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+        }
+
+        const resolvedIconIdx =
+          n.options && (buildState?.className || buildState?.ascendClassName)
+            ? resolveNodeDisplay(
+                n,
+                buildState?.className,
+                buildState?.ascendClassName
+              ).iconIndex
+            : n.iconIndex;
+
+        const socketedJewel = n.isJewelSocket ? jewelByNodeId.get(n.id) : undefined;
+        const hasJewelItem = Boolean(socketedJewel && socketedJewel.itemId > 0);
+
+        const useAtlasIcon =
+          !isClassStart &&
+          !n.isJewelSocket &&
+          resolvedIconIdx !== undefined &&
+          atlasMeta !== undefined &&
+          r >= 4.5;
+        const atlasImg = isAlloc || isPath ? activeAtlasImg : disabledAtlasImg;
+        const atlasReady = Boolean(
+          useAtlasIcon && atlasImg && atlasImg.complete && atlasImg.naturalWidth > 0
+        );
+
+        if (atlasReady && atlasMeta && resolvedIconIdx !== undefined && atlasImg) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          ctx.fillStyle = isAlloc ? '#141713' : '#0B0C0A';
+          ctx.fill();
+
+          const col = resolvedIconIdx % atlasMeta.cols;
+          const row = Math.floor(resolvedIconIdx / atlasMeta.cols);
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(1, r - 0.8), 0, Math.PI * 2);
+          ctx.clip();
+          ctx.drawImage(
+            atlasImg,
+            col * atlasMeta.tileSize,
+            row * atlasMeta.tileSize,
+            atlasMeta.tileSize,
+            atlasMeta.tileSize,
+            sx - r,
+            sy - r,
+            r * 2,
+            r * 2
+          );
+          ctx.restore();
+
+          const ringWidth = Math.max(1.4, Math.min(3.5, r * 0.13));
+          ctx.beginPath();
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+          if (isHover) {
+            ctx.strokeStyle = '#FFB800';
+            ctx.lineWidth = ringWidth + 0.8;
+          } else if (isAlloc) {
+            ctx.strokeStyle =
+              wsMode === 1 ? '#00E676' : wsMode === 2 ? '#FF3B30' : '#FFB800';
+            ctx.lineWidth = n.isKeystone || n.isNotable ? ringWidth + 0.6 : ringWidth;
+          } else if (isPath) {
+            ctx.strokeStyle =
+              brush === 1 ? '#00E676' : brush === 2 ? '#FF3B30' : '#FFB800';
+            ctx.lineWidth = ringWidth;
+          } else {
+            ctx.strokeStyle = n.isKeystone
+              ? '#8B6B16'
+              : n.isNotable
+                ? '#4A5243'
+                : '#2C3128';
+            ctx.lineWidth = n.isKeystone ? ringWidth : Math.max(1, ringWidth * 0.75);
+          }
+          ctx.stroke();
+          continue;
+        }
+
+        ctx.beginPath();
+        if (n.isJewelSocket) {
+          const dr = r * 1.15;
+          ctx.moveTo(sx, sy - dr);
+          ctx.lineTo(sx + dr, sy);
+          ctx.lineTo(sx, sy + dr);
+          ctx.lineTo(sx - dr, sy);
+          ctx.closePath();
+        } else {
+          ctx.arc(sx, sy, r, 0, Math.PI * 2);
+        }
+
+        if (isAlloc) {
+          ctx.fillStyle = hasJewelItem
+            ? '#00E5FF'
+            : n.isJewelSocket
+              ? '#152428'
+              : wsMode === 1
+                ? '#00E676'
+                : wsMode === 2
+                  ? '#FF3B30'
+                  : '#FFB800';
+          ctx.fill();
+          ctx.strokeStyle = n.isJewelSocket && !hasJewelItem ? '#FFB800' : '#0B0C0A';
+          ctx.lineWidth = n.isJewelSocket && !hasJewelItem ? 1.8 : 1;
+          ctx.stroke();
+        } else if (isPath) {
+          ctx.fillStyle = '#2A2F24';
+          ctx.fill();
+          ctx.strokeStyle =
+            brush === 1 ? '#00E676' : brush === 2 ? '#FF3B30' : '#FFB800';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        } else {
+          ctx.fillStyle = n.isKeystone
+            ? '#241F14'
+            : n.isNotable
+              ? '#1C2018'
+              : n.isJewelSocket
+                ? '#152024'
+                : '#131611';
+          ctx.fill();
+          ctx.strokeStyle = isHover
+            ? '#FFB800'
+            : n.isKeystone
+              ? '#8B6B16'
+              : n.isNotable
+                ? '#4A5243'
+                : '#2C3128';
+          ctx.lineWidth = isHover ? 2 : 1;
+          ctx.stroke();
+        }
+      }
+
+      // 3. 绘制 6 大职业出发点高亮环与工业风中文职业标识牌
+      const currentClassMeta = treeMeta.classes.find(
+        (c) => c.name === buildState?.className
+      );
+      ctx.font = '600 11px ui-monospace, SFMono-Regular, Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+
+      for (const n of treeMeta.nodes) {
+        if (!n.classesStart || n.classesStart.length === 0) continue;
+        const sx = toScreenX(n.x);
+        const sy = toScreenY(n.y);
+        if (sx < -140 || sx > w + 140 || sy < -80 || sy > h + 80) continue;
+
+        const r = Math.max(2.2, 105 * cam.scale);
+        const isCurrentStart = rootSet.has(n.id);
+
+        if (isCurrentStart) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 5, 0, Math.PI * 2);
+          ctx.strokeStyle = '#FFB800';
+          ctx.lineWidth = 2;
+          ctx.stroke();
+
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 9, 0, Math.PI * 2);
+          ctx.strokeStyle = 'rgba(255, 184, 0, 0.35)';
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
+
+        const startLabels = (n.classesStartZhTw ?? n.classesStart).map((lbl) =>
+          formatTerm(lbl, termMode)
+        );
+        const activeLabel = currentClassMeta
+          ? formatTerm(currentClassMeta.nameZhTw, termMode)
+          : '';
+        const badgeText =
+          isCurrentStart && activeLabel
+            ? startLabels.length > 1
+              ? `▶ ${activeLabel} (${startLabels.join('/')})`
+              : `▶ ${activeLabel}`
+            : startLabels.join(' / ');
+
+        const textW = ctx.measureText(badgeText).width;
+        const padX = 7;
+        const boxW = textW + padX * 2;
+        const boxH = 20;
+        const boxX = sx - boxW / 2;
+        const boxY = sy + r + 10;
+
+        ctx.fillStyle = isCurrentStart ? '#111310' : 'rgba(17, 19, 16, 0.92)';
+        ctx.fillRect(boxX, boxY, boxW, boxH);
+        ctx.strokeStyle = isCurrentStart ? '#FFB800' : '#363C31';
+        ctx.lineWidth = isCurrentStart ? 1.5 : 1;
+        ctx.strokeRect(boxX, boxY, boxW, boxH);
+
+        ctx.fillStyle = isCurrentStart ? '#FFB800' : '#9DA596';
+        ctx.fillText(badgeText, sx, boxY + boxH / 2 + 0.5);
+      }
+
+      ctx.restore();
+    };
+
+    draw();
+
+    const ro = new ResizeObserver(() => draw());
+    ro.observe(container);
+    return () => ro.disconnect();
+  }, [
+    treeMeta,
+    nodeById,
+    allocatedSet,
+    weaponSetMap,
+    rootNodeIds,
+    matchedIds,
+    hoveredId,
+    hoverPath,
+    brush,
+    jewelByNodeId,
+    buildState?.className,
+    treeMeta?.classes,
+    termMode,
+    renderTick
+  ]);
+
+  const pickNodeAtScreen = (sx: number, sy: number): TreeNodeView | null => {
+    if (!treeMeta) return null;
+    const cam = cameraRef.current;
+    const wx = (sx - cam.offsetX) / cam.scale;
+    const wy = (sy - cam.offsetY) / cam.scale;
+    const hitRadiusWorld = Math.max(95, 16 / cam.scale);
+
+    let best: TreeNodeView | null = null;
+    let bestDist = hitRadiusWorld * hitRadiusWorld;
+
+    for (const n of treeMeta.nodes) {
+      const dx = n.x - wx;
+      const dy = n.y - wy;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDist) {
+        bestDist = d2;
+        best = n;
+      }
+    }
+    return best;
+  };
+
+  const handleNodeClick = (node: TreeNodeView) => {
+    if (!buildState || loading) return;
+    if (node.classesStart && node.classesStart.length > 0) return;
+
+    const nextAllocated = new Set(allocatedSet);
+    const nextWs1 = new Set(buildState.tree.weaponSet1Nodes);
+    const nextWs2 = new Set(buildState.tree.weaponSet2Nodes);
+
+    if (nextAllocated.has(node.id)) {
+      if (node.isJewelSocket) {
+        onOpenJewelSocket(node.id);
+        return;
+      }
+      // 取消该节点，并用 BFS 自动剪除孤立分支
+      nextAllocated.delete(node.id);
+      const pruned = pruneDisconnectedNodes(rootNodeIds, nextAllocated, nodeById);
+      const finalNodes = [...pruned];
+      onMutate({
+        tree: {
+          nodes: finalNodes,
+          weaponSet1Nodes: [...nextWs1].filter((id) => pruned.has(id)),
+          weaponSet2Nodes: [...nextWs2].filter((id) => pruned.has(id)),
+        }
+      });
+    } else {
+      // 沿 BFS 最短路径分配到当前画笔模式
+      const path = findShortestPathToNode(
+        rootNodeIds,
+        nextAllocated,
+        node.id,
+        nodeById,
+        brush,
+        weaponSetMap
+      );
+      if (path.length === 0) return;
+
+      for (const id of path) {
+        nextAllocated.add(id);
+        const pn = nodeById.get(id);
+        // 关键天赋/升华/珠宝插槽在游戏机制上必须归属共用 (Set 0)
+        const forceShared =
+          pn?.isKeystone || pn?.isJewelSocket || Boolean(pn?.ascendancyName);
+        const mode = forceShared ? 0 : brush;
+        nextWs1.delete(id);
+        nextWs2.delete(id);
+        if (mode === 1) nextWs1.add(id);
+        if (mode === 2) nextWs2.add(id);
+      }
+
+      onMutate({
+        tree: {
+          nodes: [...nextAllocated],
+          weaponSet1Nodes: [...nextWs1],
+          weaponSet2Nodes: [...nextWs2]
+        }
+      });
+    }
+  };
+
+  const hoveredNode = hoveredId !== null ? nodeById.get(hoveredId) ?? null : null;
+  const hoveredDisp = hoveredNode
+    ? resolveNodeDisplay(hoveredNode, buildState?.className, buildState?.ascendClassName)
+    : null;
+
+  return (
+    <main className="flex-1 relative bg-[#0B0C0A] overflow-hidden select-none">
+      {/* 顶部控制条：简搜繁定位 + 武器套装画笔 + 视角复位 */}
+      <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none flex-wrap">
+        <div className="flex items-center gap-1.5 bg-[#111310] border border-[#252922] px-2.5 py-1.5 pointer-events-auto">
+          <Search className="w-3.5 h-3.5 text-[#8E9587] shrink-0" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setSearchCursor(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && matchedIdList.length > 0) {
+                focusSearchHit(searchCursor + 1);
+              }
+            }}
+            placeholder="简搜繁定位天赋，如 闪电伤害 / 暴伤..."
+            className="w-52 bg-transparent text-xs text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none"
+          />
+          {searchQuery.trim() && (
+            <div className="flex items-center gap-1 text-[11px] text-[#00E676] pl-2 border-l border-[#252922] whitespace-nowrap shrink-0">
+              <span>{matchedIdList.length} 命中</span>
+              {matchedIdList.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => focusSearchHit(searchCursor - 1)}
+                    className="p-0.5 hover:text-[#FFB800] cursor-pointer"
+                  >
+                    <ChevronLeft className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => focusSearchHit(searchCursor + 1)}
+                    className="p-0.5 hover:text-[#FFB800] cursor-pointer"
+                  >
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  </button>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+          <div className="flex items-center bg-[#111310] border border-[#252922] text-xs whitespace-nowrap">
+            <span className="px-2 py-1.5 text-[11px] text-[#8E9587] border-r border-[#252922]">
+              画笔
+            </span>
+            <button
+              type="button"
+              onClick={() => setBrush(0)}
+              className={`px-2 py-1.5 cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                brush === 0
+                  ? 'bg-[#171A15] text-[#FFB800]'
+                  : 'text-[#8E9587] hover:text-[#E6E8E3]'
+              }`}
+            >
+              <span className="w-2 h-2 bg-[#FFB800] shrink-0" />
+              共用
+            </button>
+            <button
+              type="button"
+              onClick={() => setBrush(1)}
+              className={`px-2 py-1.5 border-l border-[#252922] cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                brush === 1
+                  ? 'bg-[#171A15] text-[#00E676]'
+                  : 'text-[#8E9587] hover:text-[#E6E8E3]'
+              }`}
+            >
+              <span className="w-2 h-2 bg-[#00E676] shrink-0" />
+              集 1
+            </button>
+            <button
+              type="button"
+              onClick={() => setBrush(2)}
+              className={`px-2 py-1.5 border-l border-[#252922] cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                brush === 2
+                  ? 'bg-[#171A15] text-[#FF3B30]'
+                  : 'text-[#8E9587] hover:text-[#E6E8E3]'
+              }`}
+            >
+              <span className="w-2 h-2 bg-[#FF3B30] shrink-0" />
+              集 2
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              const sid = rootNodeIds[0];
+              const sn = sid ? nodeById.get(sid) : undefined;
+              centerOnWorld(sn?.x ?? 0, sn?.y ?? 0, 0.085);
+            }}
+            className="bg-[#111310] border border-[#252922] px-2.5 py-1.5 text-xs text-[#8E9587] hover:text-[#FFB800] hover:border-[#FFB800] flex items-center gap-1.5 whitespace-nowrap cursor-pointer"
+          >
+            <Crosshair className="w-3.5 h-3.5 shrink-0" />
+            聚焦起点
+          </button>
+        </div>
+      </div>
+
+      {/* Canvas 画布 */}
+      <div ref={containerRef} className="w-full h-full">
+        <canvas
+          ref={canvasRef}
+          className="w-full h-full block cursor-crosshair"
+          onWheel={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sx = e.clientX - rect.left;
+            const sy = e.clientY - rect.top;
+            const cam = cameraRef.current;
+            const factor = e.deltaY < 0 ? 1.15 : 1 / 1.15;
+            const nextScale = Math.max(0.012, Math.min(0.6, cam.scale * factor));
+            const wx = (sx - cam.offsetX) / cam.scale;
+            const wy = (sy - cam.offsetY) / cam.scale;
+            cameraRef.current = {
+              scale: nextScale,
+              offsetX: sx - wx * nextScale,
+              offsetY: sy - wy * nextScale
+            };
+            setRenderTick((t) => t + 1);
+          }}
+          onMouseDown={(e) => {
+            dragRef.current = {
+              dragging: true,
+              moved: false,
+              startX: e.clientX,
+              startY: e.clientY,
+              origOffsetX: cameraRef.current.offsetX,
+              origOffsetY: cameraRef.current.offsetY
+            };
+          }}
+          onMouseMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const sx = e.clientX - rect.left;
+            const sy = e.clientY - rect.top;
+            setMousePos({ x: sx, y: sy });
+
+            if (dragRef.current.dragging) {
+              const dx = e.clientX - dragRef.current.startX;
+              const dy = e.clientY - dragRef.current.startY;
+              if (Math.abs(dx) > 3 || Math.abs(dy) > 3) {
+                dragRef.current.moved = true;
+              }
+              cameraRef.current.offsetX = dragRef.current.origOffsetX + dx;
+              cameraRef.current.offsetY = dragRef.current.origOffsetY + dy;
+              setRenderTick((t) => t + 1);
+              return;
+            }
+
+            const hit = pickNodeAtScreen(sx, sy);
+            setHoveredId(hit?.id ?? null);
+          }}
+          onMouseUp={(e) => {
+            const wasMoved = dragRef.current.moved;
+            dragRef.current.dragging = false;
+            if (!wasMoved) {
+              const rect = e.currentTarget.getBoundingClientRect();
+              const hit = pickNodeAtScreen(e.clientX - rect.left, e.clientY - rect.top);
+              if (hit) handleNodeClick(hit);
+            }
+          }}
+          onMouseLeave={() => {
+            dragRef.current.dragging = false;
+            setHoveredId(null);
+          }}
+        />
+      </div>
+
+      {/* 悬浮节点繁中词条卡 */}
+      {hoveredNode && hoveredDisp && (
+        <div
+          style={{
+            left: Math.min(
+              mousePos.x + 16,
+              (containerRef.current?.clientWidth ?? 800) - 320
+            ),
+            top: Math.min(
+              mousePos.y + 16,
+              (containerRef.current?.clientHeight ?? 600) - 200
+            )
+          }}
+          className="absolute z-30 w-[300px] bg-[#111310] border border-[#FFB800] p-3 pointer-events-none text-xs space-y-1.5"
+        >
+          <div className="flex items-start justify-between gap-2 border-b border-[#252922] pb-1.5">
+            <div className="min-w-0">
+              <div className="font-semibold text-[#FFB800] truncate">
+                {formatTerm(hoveredDisp.nameZhTw, termMode) ||
+                  hoveredDisp.name ||
+                  `#${hoveredNode.id}`}
+              </div>
+              {hoveredDisp.name &&
+                hoveredDisp.nameZhTw &&
+                hoveredDisp.nameZhTw !== hoveredDisp.name &&
+                !(hoveredNode.classesStart && hoveredNode.classesStart.length > 0) && (
+                  <div className="text-[10px] text-[#5A6055] truncate">
+                    {hoveredDisp.name}
+                  </div>
+                )}
+            </div>
+            <span className="text-[10px] px-1.5 py-0.5 bg-[#171A15] border border-[#252922] text-[#8E9587] shrink-0">
+              {formatTerm(
+                hoveredNode.classesStart && hoveredNode.classesStart.length > 0
+                  ? '職業起點'
+                  : hoveredNode.isKeystone
+                    ? '關鍵天賦'
+                    : hoveredNode.isNotable
+                      ? '核心天賦'
+                      : hoveredNode.isJewelSocket
+                        ? '珠寶插槽'
+                        : hoveredNode.ascendancyName
+                          ? '升華'
+                          : hoveredDisp.isClassVariant
+                            ? '職業專屬'
+                            : '基礎天賦',
+                termMode
+              )}
+            </span>
+          </div>
+
+          {hoveredNode.isJewelSocket &&
+            allocatedSet.has(hoveredNode.id) &&
+            (() => {
+              const sj = jewelByNodeId.get(hoveredNode.id);
+              if (sj && sj.itemId > 0) {
+                const isUnique = (sj.rarity || '').toUpperCase() === 'UNIQUE';
+                const jewelTitle = isUnique
+                  ? formatTerm(sj.nameZhTw, termMode) || sj.name
+                  : formatTerm(sj.baseNameZhTw, termMode) || sj.baseName || sj.name;
+                return (
+                  <div className="bg-[#0B0C0A] border border-[#00E5FF]/50 p-2 space-y-1">
+                    <div className="text-[11px] font-semibold text-[#00E5FF]">
+                      已镶嵌：{jewelTitle}
+                      {!isUnique && sj.name ? (
+                        <span className="ml-1.5 text-[10px] font-normal text-[#8E9587]">
+                          ({sj.name})
+                        </span>
+                      ) : null}
+                    </div>
+                    {sj.mods.map((m, i) => (
+                      <div key={i} className="text-[11px] text-[#E6E8E3]">
+                        · {m.translated ? formatTerm(m.zhTw, termMode) : m.en}
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              return (
+                <div className="text-[#00E5FF] text-[11px]">
+                  空珠宝插槽（未镶嵌珠宝）
+                </div>
+              );
+            })()}
+
+          {hoveredNode.classesStart && hoveredNode.classesStart.length > 0 ? (
+            <div className="space-y-1.5 text-[11px]">
+              {hoveredNode.startAttributeLabelZhTw && (
+                <div className="text-[#8E9587]">
+                  所属属性区：
+                  <span className="text-[#E6E8E3]">
+                    {formatTerm(hoveredNode.startAttributeLabelZhTw, termMode)}
+                  </span>
+                </div>
+              )}
+              <div className="space-y-1">
+                <div className="text-[#8E9587]">对应开放职业：</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {hoveredNode.classesStart.map((clsEn, idx) => {
+                    const clsZh = formatTerm(
+                      hoveredNode.classesStartZhTw?.[idx] ?? clsEn,
+                      termMode
+                    );
+                    const isCurrent = buildState?.className === clsEn;
+                    return (
+                      <span
+                        key={clsEn}
+                        className={`px-1.5 py-0.5 border text-[10px] ${
+                          isCurrent
+                            ? 'bg-[#221E12] border-[#FFB800] text-[#FFB800] font-semibold'
+                            : 'bg-[#171A15] border-[#252922] text-[#E6E8E3]'
+                        }`}
+                      >
+                        {clsZh} ({clsEn})
+                        {isCurrent ? ' · 当前' : ''}
+                      </span>
+                    );
+                  })}
+                </div>
+              </div>
+              {hoveredNode.classesStart.length > 1 && (
+                <div className="text-[10px] text-[#00E676] leading-relaxed">
+                  共享出发点：两职业共用此起点，切换职业后周围专属起始分支会自动切换。
+                </div>
+              )}
+            </div>
+          ) : hoveredDisp.stats.length > 0 ? (
+            <div className="space-y-1">
+              {hoveredDisp.stats.map((st, idx) => (
+                <div key={idx} className="leading-relaxed">
+                  <span className={st.translated ? 'text-[#E6E8E3]' : 'text-[#8E9587]'}>
+                    {st.translated ? formatTerm(st.zhTw, termMode) : st.zhTw}
+                  </span>
+                  {!st.translated && (
+                    <span className="ml-1.5 text-[10px] px-1 bg-[#171A15] text-[#5A6055]">
+                      {formatTerm('未譯', termMode)}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[#5A6055]">无属性描述（起点或占位节点）</div>
+          )}
+
+          <div className="pt-1 border-t border-[#252922] text-[10px] flex items-center justify-between">
+            {allocatedSet.has(hoveredNode.id) ? (
+              hoveredNode.isJewelSocket ? (
+                <span className="text-[#00E5FF]">点击选择 / 更换 / 卸下珠宝</span>
+              ) : (
+                <span className="text-[#FF3B30]">点击取消此节点（自动剪除孤立分支）</span>
+              )
+            ) : hoverPath.length > 0 ? (
+              <span className="text-[#00E676]">
+                点击沿最短路径分配（消耗 {hoverPath.length} 点）
+              </span>
+            ) : (
+              <span className="text-[#5A6055]">当前不可从已点区域连通</span>
+            )}
+            <span className="text-[#5A6055]">#{hoveredNode.id}</span>
+          </div>
+        </div>
+      )}
+
+      {/* 左下角操作提示 */}
+      <div className="absolute bottom-3 left-3 bg-[#111310]/95 border border-[#252922] px-2.5 py-1 text-[11px] text-[#8E9587] pointer-events-none">
+        左键拖拽平移 · 滚轮缩放 · 点击节点自动最短路径连点 / 取消剪枝
+      </div>
+    </main>
+  );
+}

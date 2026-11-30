@@ -1,0 +1,24 @@
+{
+  "name": "poe2-planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build:forge": "pnpm --filter @poe2-build-forge/schema build && pnpm --filter @poe2-build-forge/core build",
+    "sync-data": "tsx scripts/sync-data.ts",
+    "verify:m1": "tsx scripts/verify-m1.ts",
+    "dev:server": "pnpm --filter @poe2-planner/server dev",
+    "dev:web": "pnpm --filter @poe2-planner/web dev"
+  },
+  "dependencies": {
+    "@poe2-planner/shared": "workspace:*",
+    "@poe2-planner/i18n-bridge": "workspace:*",
+    "@poe2-planner/build-converter": "workspace:*",
+    "@poe2-planner/pob-worker": "workspace:*"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.3",
+    "@types/node": "^22.10.0"
+  }
+}

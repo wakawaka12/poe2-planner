@@ -1,0 +1,19 @@
+{
+  "syncedAt": "2026-11-30T06:34:11.334Z",
+  "sources": {
+    "exiledExchange2": "https://raw.githubusercontent.com/Kvan7/Exiled-Exchange-2/master/renderer/public/data/cmn-Hant",
+    "poeNinjaPobZh": "https://raw.githubusercontent.com/Orangeeewei/poe-ninja-pob-zh/main/data",
+    "trade2ApiVerified": true
+  },
+  "counts": {
+    "stats": 2431,
+    "items": 4063,
+    "clientStrings": 156,
+    "poe2Names": 10435,
+    "poe2Descriptions": 20231,
+    "poe2UiAuto": 3224,
+    "poe2CsdTemplates": 28239,
+    "trade2EnStats": 8317,
+    "trade2ZhTwStats": null
+  }
+}
