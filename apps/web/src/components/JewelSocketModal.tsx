@@ -107,10 +107,10 @@ export function JewelSocketModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-[#111310] border border-[#363C31] flex flex-col max-h-[85vh]">
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4">
+      <div className="w-full max-w-2xl bg-[#111310] border border-[#363C31] flex flex-col max-h-[92dvh]">
         {/* 头部 */}
-        <div className="px-4 py-3 border-b border-[#252922] bg-[#141713] flex items-center justify-between">
+        <div className="px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[#252922] bg-[#141713] flex items-center justify-between gap-2 flex-wrap">
           <div className="flex items-center gap-2">
             <Gem className="w-4 h-4 text-[#00E5FF]" />
             <span className="text-xs font-semibold text-[#E6E8E3]">

@@ -5,6 +5,8 @@ import {
   ChevronRight,
   Crosshair,
   Flame,
+  Minus,
+  Plus,
   RefreshCw,
   Search,
   X
@@ -93,7 +95,31 @@ export function PassiveTreeCanvas({
   const [searchQuery, setSearchQuery] = useState('');
   const [searchCursor, setSearchCursor] = useState(0);
   const [hoveredId, setHoveredId] = useState<number | null>(null);
+  const [tappedNodeId, setTappedNodeId] = useState<number | null>(null);
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchRef = useRef<{
+    mode: 'none' | 'pan' | 'pinch';
+    moved: boolean;
+    startX: number;
+    startY: number;
+    origOffsetX: number;
+    origOffsetY: number;
+    pinchStartDist: number;
+    pinchStartScale: number;
+    pinchWorldX: number;
+    pinchWorldY: number;
+  }>({
+    mode: 'none',
+    moved: false,
+    startX: 0,
+    startY: 0,
+    origOffsetX: 0,
+    origOffsetY: 0,
+    pinchStartDist: 0,
+    pinchStartScale: 0.032,
+    pinchWorldX: 0,
+    pinchWorldY: 0
+  });
   const [capWarning, setCapWarning] = useState<string>('');
   const capTimerRef = useRef<number | null>(null);
 
@@ -355,17 +381,19 @@ export function PassiveTreeCanvas({
 
   const heatmapStale = Boolean(heatmapOn && heatmapResult && xml && heatmapXml !== xml);
 
+  const inspectedNodeId = tappedNodeId ?? hoveredId;
+
   const hoverPath = useMemo(() => {
-    if (hoveredId === null || allocatedSet.has(hoveredId)) return [];
+    if (inspectedNodeId === null || allocatedSet.has(inspectedNodeId)) return [];
     return findShortestPathToNode(
       rootNodeIds,
       allocatedSet,
-      hoveredId,
+      inspectedNodeId,
       nodeById,
       brush,
       weaponSetMap
     );
-  }, [hoveredId, allocatedSet, rootNodeIds, nodeById, brush, weaponSetMap]);
+  }, [inspectedNodeId, allocatedSet, rootNodeIds, nodeById, brush, weaponSetMap]);
 
   const hoverValidation = useMemo(() => {
     if (hoverPath.length === 0 || !buildState) return { ok: true as const };
@@ -874,12 +902,14 @@ export function PassiveTreeCanvas({
     renderTick
   ]);
 
-  const pickNodeAtScreen = (sx: number, sy: number): TreeNodeView | null => {
+  const pickNodeAtScreen = (sx: number, sy: number, touch = false): TreeNodeView | null => {
     if (!treeMeta) return null;
     const cam = cameraRef.current;
     const wx = (sx - cam.offsetX) / cam.scale;
     const wy = (sy - cam.offsetY) / cam.scale;
-    const hitRadiusWorld = Math.max(95, 16 / cam.scale);
+    const hitRadiusWorld = touch
+      ? Math.max(125, 24 / cam.scale)
+      : Math.max(95, 16 / cam.scale);
 
     let best: TreeNodeView | null = null;
     let bestDist = hitRadiusWorld * hitRadiusWorld;
@@ -973,12 +1003,34 @@ export function PassiveTreeCanvas({
   const hoveredDisp = hoveredNode
     ? resolveNodeDisplay(hoveredNode, buildState?.className, buildState?.ascendClassName)
     : null;
+  const tappedNode = tappedNodeId !== null ? nodeById.get(tappedNodeId) ?? null : null;
+  const tappedDisp = tappedNode
+    ? resolveNodeDisplay(tappedNode, buildState?.className, buildState?.ascendClassName)
+    : null;
+
+  const zoomAtCanvasCenter = (factor: number) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const cx = rect.width / 2;
+    const cy = rect.height / 2;
+    const cam = cameraRef.current;
+    const nextScale = Math.max(0.012, Math.min(0.6, cam.scale * factor));
+    const wx = (cx - cam.offsetX) / cam.scale;
+    const wy = (cy - cam.offsetY) / cam.scale;
+    cameraRef.current = {
+      scale: nextScale,
+      offsetX: cx - wx * nextScale,
+      offsetY: cy - wy * nextScale
+    };
+    setRenderTick((t) => t + 1);
+  };
 
   return (
     <main className="flex-1 relative bg-[#0B0C0A] overflow-hidden select-none">
       {/* 顶部控制条：简搜繁定位 + 武器套装画笔 + 视角复位 */}
-      <div className="absolute top-3 left-3 right-3 z-20 flex items-center justify-between gap-2 pointer-events-none flex-wrap">
-        <div className="flex items-center gap-1.5 bg-[#111310] border border-[#252922] px-2.5 py-1.5 pointer-events-auto">
+      <div className="absolute top-2 left-2 right-2 sm:top-3 sm:left-3 sm:right-3 z-20 flex items-center justify-between gap-1.5 sm:gap-2 pointer-events-none flex-wrap">
+        <div className="w-full sm:w-auto flex items-center gap-1.5 bg-[#111310] border border-[#252922] px-2.5 py-1.5 pointer-events-auto">
           <Search className="w-3.5 h-3.5 text-[#8E9587] shrink-0" />
           <input
             type="text"
@@ -993,7 +1045,7 @@ export function PassiveTreeCanvas({
               }
             }}
             placeholder="简搜繁定位天赋，如 闪电伤害 / 暴伤..."
-            className="w-52 bg-transparent text-xs text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none"
+            className="w-full sm:w-52 bg-transparent text-xs text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none min-w-0"
           />
           {searchQuery.trim() && (
             <div className="flex items-center gap-1 text-[11px] text-[#00E676] pl-2 border-l border-[#252922] whitespace-nowrap shrink-0">
@@ -1020,7 +1072,7 @@ export function PassiveTreeCanvas({
           )}
         </div>
 
-        <div className="flex items-center gap-2 pointer-events-auto shrink-0">
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto max-w-full overflow-x-auto no-scrollbar">
           <div className="flex items-center bg-[#111310] border border-[#252922] text-xs whitespace-nowrap">
             <span className="px-2 py-1.5 text-[11px] text-[#8E9587] border-r border-[#252922]">
               画笔
@@ -1252,11 +1304,113 @@ export function PassiveTreeCanvas({
         </div>
       )}
 
-      {/* Canvas 画布 */}
+      {/* Canvas 画布（支持桌面鼠标及手机单指平移 / 双指捏合缩放 / 点按查看） */}
       <div ref={containerRef} className="w-full h-full">
         <canvas
           ref={canvasRef}
-          className="w-full h-full block cursor-crosshair"
+          className="w-full h-full block cursor-crosshair touch-none"
+          onTouchStart={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            const cam = cameraRef.current;
+            if (e.touches.length === 1) {
+              const t = e.touches[0];
+              touchRef.current = {
+                ...touchRef.current,
+                mode: 'pan',
+                moved: false,
+                startX: t.clientX,
+                startY: t.clientY,
+                origOffsetX: cam.offsetX,
+                origOffsetY: cam.offsetY
+              };
+            } else if (e.touches.length >= 2) {
+              const t1 = e.touches[0];
+              const t2 = e.touches[1];
+              const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
+              const mx = (t1.clientX + t2.clientX) / 2 - rect.left;
+              const my = (t1.clientY + t2.clientY) / 2 - rect.top;
+              touchRef.current = {
+                ...touchRef.current,
+                mode: 'pinch',
+                moved: true,
+                pinchStartDist: dist,
+                pinchStartScale: cam.scale,
+                pinchWorldX: (mx - cam.offsetX) / cam.scale,
+                pinchWorldY: (my - cam.offsetY) / cam.scale
+              };
+            }
+          }}
+          onTouchMove={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            if (touchRef.current.mode === 'pan' && e.touches.length === 1) {
+              const t = e.touches[0];
+              const dx = t.clientX - touchRef.current.startX;
+              const dy = t.clientY - touchRef.current.startY;
+              if (Math.abs(dx) > 6 || Math.abs(dy) > 6) {
+                touchRef.current.moved = true;
+              }
+              cameraRef.current.offsetX = touchRef.current.origOffsetX + dx;
+              cameraRef.current.offsetY = touchRef.current.origOffsetY + dy;
+              setRenderTick((n) => n + 1);
+            } else if (e.touches.length >= 2) {
+              const t1 = e.touches[0];
+              const t2 = e.touches[1];
+              const dist = Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY) || 1;
+              const mx = (t1.clientX + t2.clientX) / 2 - rect.left;
+              const my = (t1.clientY + t2.clientY) / 2 - rect.top;
+              if (touchRef.current.mode !== 'pinch') {
+                const cam = cameraRef.current;
+                touchRef.current.mode = 'pinch';
+                touchRef.current.moved = true;
+                touchRef.current.pinchStartDist = dist;
+                touchRef.current.pinchStartScale = cam.scale;
+                touchRef.current.pinchWorldX = (mx - cam.offsetX) / cam.scale;
+                touchRef.current.pinchWorldY = (my - cam.offsetY) / cam.scale;
+                return;
+              }
+              const nextScale = Math.max(
+                0.012,
+                Math.min(
+                  0.6,
+                  touchRef.current.pinchStartScale * (dist / touchRef.current.pinchStartDist)
+                )
+              );
+              cameraRef.current = {
+                scale: nextScale,
+                offsetX: mx - touchRef.current.pinchWorldX * nextScale,
+                offsetY: my - touchRef.current.pinchWorldY * nextScale
+              };
+              setRenderTick((n) => n + 1);
+            }
+          }}
+          onTouchEnd={(e) => {
+            if (e.touches.length === 0) {
+              if (touchRef.current.mode === 'pan' && !touchRef.current.moved) {
+                const changed = e.changedTouches[0];
+                if (changed) {
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const hit = pickNodeAtScreen(
+                    changed.clientX - rect.left,
+                    changed.clientY - rect.top,
+                    true
+                  );
+                  setTappedNodeId(hit ? hit.id : null);
+                }
+              }
+              touchRef.current.mode = 'none';
+            } else if (e.touches.length === 1 && touchRef.current.mode === 'pinch') {
+              const t = e.touches[0];
+              touchRef.current.mode = 'pan';
+              touchRef.current.moved = true;
+              touchRef.current.startX = t.clientX;
+              touchRef.current.startY = t.clientY;
+              touchRef.current.origOffsetX = cameraRef.current.offsetX;
+              touchRef.current.origOffsetY = cameraRef.current.offsetY;
+            }
+          }}
+          onTouchCancel={() => {
+            touchRef.current.mode = 'none';
+          }}
           onWheel={(e) => {
             const rect = e.currentTarget.getBoundingClientRect();
             const sx = e.clientX - rect.left;
@@ -1320,8 +1474,8 @@ export function PassiveTreeCanvas({
         />
       </div>
 
-      {/* 悬浮节点繁中词条卡 */}
-      {hoveredNode && hoveredDisp && (
+      {/* 桌面端悬浮节点繁中词条卡 */}
+      {tappedNodeId === null && hoveredNode && hoveredDisp && (
         <div
           style={{
             left: Math.min(
@@ -1333,7 +1487,7 @@ export function PassiveTreeCanvas({
               (containerRef.current?.clientHeight ?? 600) - 200
             )
           }}
-          className="absolute z-30 w-[300px] bg-[#111310] border border-[#FFB800] p-3 pointer-events-none text-xs space-y-1.5"
+          className="hidden lg:block absolute z-30 w-[300px] bg-[#111310] border border-[#FFB800] p-3 pointer-events-none text-xs space-y-1.5"
         >
           <div className="flex items-start justify-between gap-2 border-b border-[#252922] pb-1.5">
             <div className="min-w-0">
@@ -1571,10 +1725,165 @@ export function PassiveTreeCanvas({
         </div>
       )}
 
+      {/* 手机端轻触节点底部详情与操作抽屉 */}
+      {tappedNode && tappedDisp && (
+        <div className="lg:hidden absolute bottom-2 left-2 right-2 z-30 bg-[#111310]/98 border border-[#FFB800] p-3 text-xs space-y-2 shadow-2xl max-h-[48%] overflow-y-auto">
+          <div className="flex items-start justify-between gap-2 border-b border-[#252922] pb-1.5">
+            <div className="min-w-0">
+              <div className="font-semibold text-[#FFB800] truncate">
+                {formatTerm(tappedDisp.nameZhTw, termMode) ||
+                  tappedDisp.name ||
+                  `#${tappedNode.id}`}
+              </div>
+              {tappedDisp.name &&
+                tappedDisp.nameZhTw &&
+                tappedDisp.nameZhTw !== tappedDisp.name &&
+                !(tappedNode.classesStart && tappedNode.classesStart.length > 0) && (
+                  <div className="text-[10px] text-[#5A6055] truncate">
+                    {tappedDisp.name}
+                  </div>
+                )}
+            </div>
+            <div className="flex items-center gap-1 shrink-0">
+              {allocatedSet.has(tappedNode.id) &&
+                !(tappedNode.classesStart && tappedNode.classesStart.length > 0) && (
+                  <span
+                    className={`text-[10px] px-1.5 py-0.5 border ${
+                      weaponSetMap.get(tappedNode.id) === 1
+                        ? 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
+                        : weaponSetMap.get(tappedNode.id) === 2
+                          ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
+                          : 'border-[#4A3B14] bg-[#1C180D] text-[#FFB800]'
+                    }`}
+                  >
+                    {weaponSetMap.get(tappedNode.id) === 1
+                      ? '一号手'
+                      : weaponSetMap.get(tappedNode.id) === 2
+                        ? '二号手'
+                        : '共用'}
+                  </span>
+                )}
+              <button
+                type="button"
+                onClick={() => setTappedNodeId(null)}
+                aria-label="关闭节点详情"
+                className="p-0.5 text-[#8E9587] hover:text-[#E6E8E3] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {tappedDisp.stats.length > 0 ? (
+            <div className="space-y-1">
+              {tappedDisp.stats.map((st, idx) => (
+                <div key={idx} className="text-[11px] leading-relaxed text-[#E6E8E3]">
+                  {st.translated ? formatTerm(st.zhTw, termMode) : st.zhTw}
+                </div>
+              ))}
+            </div>
+          ) : (
+            <div className="text-[11px] text-[#5A6055]">
+              {tappedNode.classesStart?.length ? '职业起点节点' : '无属性描述（起点或占位节点）'}
+            </div>
+          )}
+
+          {!(tappedNode.classesStart && tappedNode.classesStart.length > 0) && (
+            <div className="pt-1 border-t border-[#252922]">
+              {allocatedSet.has(tappedNode.id) ? (
+                tappedNode.isJewelSocket ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onOpenJewelSocket(tappedNode.id);
+                      setTappedNodeId(null);
+                    }}
+                    className="w-full py-2 text-xs font-semibold bg-[#0E1E22] border border-[#00E5FF] text-[#00E5FF] cursor-pointer"
+                  >
+                    选择 / 更换 / 卸下珠宝
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      handleNodeClick(tappedNode);
+                      setTappedNodeId(null);
+                    }}
+                    className="w-full py-2 text-xs font-semibold bg-[#241212] border border-[#FF3B30] text-[#FF3B30] cursor-pointer disabled:opacity-50"
+                  >
+                    取消此节点（自动剪除孤立分支）
+                  </button>
+                )
+              ) : hoverPath.length > 0 ? (
+                hoverValidation.ok ? (
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      handleNodeClick(tappedNode);
+                      setTappedNodeId(null);
+                    }}
+                    className={`w-full py-2 text-xs font-semibold border cursor-pointer disabled:opacity-50 ${
+                      brush === 1
+                        ? 'bg-[#241212] border-[#FF3B30] text-[#FF3B30]'
+                        : brush === 2
+                          ? 'bg-[#0F1E16] border-[#00E676] text-[#00E676]'
+                          : 'bg-[#221D10] border-[#FFB800] text-[#FFB800]'
+                    }`}
+                  >
+                    {brush === 1
+                      ? `用一号手分配（消耗 ${hoverPath.length} 点）`
+                      : brush === 2
+                        ? `用二号手分配（消耗 ${hoverPath.length} 点）`
+                        : `分配此节点（消耗 ${hoverPath.length} 点）`}
+                  </button>
+                ) : (
+                  <div className="w-full py-1.5 px-2 text-[11px] bg-[#241212] border border-[#FF3B30]/60 text-[#FF6B63]">
+                    超出上限：{hoverValidation.reason}
+                  </div>
+                )
+              ) : (
+                <div className="text-[11px] text-[#5A6055] text-center py-1">
+                  当前不可从已点区域连通
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* 手机端单手 +/- 缩放按钮（未展开底部节点卡时显示） */}
+      {!tappedNode && (
+        <div className="lg:hidden absolute bottom-3 right-2.5 z-20 flex flex-col border border-[#252922] bg-[#111310]/95">
+          <button
+            type="button"
+            onClick={() => zoomAtCanvasCenter(1.25)}
+            aria-label="放大天赋树"
+            className="p-2 text-[#E6E8E3] hover:text-[#FFB800] cursor-pointer"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => zoomAtCanvasCenter(1 / 1.25)}
+            aria-label="缩小天赋树"
+            className="p-2 border-t border-[#252922] text-[#E6E8E3] hover:text-[#FFB800] cursor-pointer"
+          >
+            <Minus className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* 左下角操作提示 */}
-      <div className="absolute bottom-3 left-3 bg-[#111310]/95 border border-[#252922] px-2.5 py-1 text-[11px] text-[#8E9587] pointer-events-none">
+      <div className="hidden lg:block absolute bottom-3 left-3 bg-[#111310]/95 border border-[#252922] px-2.5 py-1 text-[11px] text-[#8E9587] pointer-events-none">
         左键拖拽平移 · 滚轮缩放 · 点击节点自动最短路径连点 / 取消剪枝
       </div>
+      {!tappedNode && (
+        <div className="lg:hidden absolute bottom-3 left-2.5 bg-[#111310]/90 border border-[#252922] px-2 py-1 text-[10px] text-[#8E9587] pointer-events-none">
+          单指拖动 · 双指缩放 · 点按查看与加点
+        </div>
+      )}
     </main>
   );
 }

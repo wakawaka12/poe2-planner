@@ -139,6 +139,7 @@ export function EquipmentWorkbench({
 }: EquipmentWorkbenchProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [weaponSet, setWeaponSet] = useState<1 | 2>(1);
+  const [mobilePane, setMobilePane] = useState<'doll' | 'inspector'>('doll');
   const [selectedSlot, setSelectedSlot] = useState<string>('Body Armour');
   const [inspectorTab, setInspectorTab] = useState<'detail' | 'uniques' | 'paste' | 'craft'>('detail');
   const [slotDetectNote, setSlotDetectNote] = useState<string>('');
@@ -194,6 +195,7 @@ export function EquipmentWorkbench({
 
   const handleSelectSlot = (slotName: string) => {
     setSelectedSlot(slotName);
+    setMobilePane('inspector');
     setEditingSocketIdx(null);
     setRuneQuery('');
     setCompareState(null);
@@ -447,7 +449,11 @@ export function EquipmentWorkbench({
       className="flex-1 relative bg-[#0B0C0A] overflow-hidden flex flex-col lg:flex-row min-w-0"
     >
       {/* 左区：PoE2 游戏内人偶装备网格 */}
-      <div className="lg:w-[420px] xl:w-[450px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#252922] bg-[#0D0F0C] p-3 overflow-y-auto flex flex-col gap-3">
+      <div
+        className={`${
+          mobilePane === 'doll' ? 'flex' : 'hidden'
+        } lg:flex flex-1 lg:flex-none lg:w-[420px] xl:w-[450px] shrink-0 border-b lg:border-b-0 lg:border-r border-[#252922] bg-[#0D0F0C] p-2.5 sm:p-3 overflow-y-auto flex-col gap-3`}
+      >
         {/* 顶部栏：标题 + 武器集 I/II 切换 */}
         <div className="flex items-center justify-between gap-2 pb-2 border-b border-[#252922]">
           <div>
@@ -508,8 +514,8 @@ export function EquipmentWorkbench({
         </div>
 
         {/* PoE2 经典人偶主网格（7 行 x 5 列精密栅格） */}
-        <div className="bg-[#0B0C0A] border border-[#252922] p-2.5">
-          <div className="grid grid-cols-5 grid-rows-[48px_48px_48px_48px_48px_48px_52px] gap-1.5">
+        <div className="bg-[#0B0C0A] border border-[#252922] p-2 sm:p-2.5">
+          <div className="grid grid-cols-5 grid-rows-[42px_42px_42px_42px_42px_42px_48px] sm:grid-rows-[48px_48px_48px_48px_48px_48px_52px] gap-1 sm:gap-1.5">
             {/* 主手武器：第1列 1-6行 */}
             {renderDollSlot(
               mainHandSlotName,
@@ -606,13 +612,35 @@ export function EquipmentWorkbench({
           </div>
         )}
 
-        <div className="text-[10px] text-[#5A6055] leading-relaxed">
+        <button
+          type="button"
+          onClick={() => setMobilePane('inspector')}
+          className="lg:hidden w-full py-2 px-3 bg-[#171A15] border border-[#FFB800]/60 text-xs text-[#FFB800] font-medium cursor-pointer"
+        >
+          查看 / 编辑已选槽位（{selectedSlotLabel}）→
+        </button>
+
+        <div className="hidden lg:block text-[10px] text-[#5A6055] leading-relaxed">
           提示：悬停人偶格子查看完整中文浮窗；点击任意格子在右侧切换传奇装备库、粘贴导入或调整符文孔位。
         </div>
       </div>
 
       {/* 右区：当前锁定槽位详情 / 传奇装备库 / 繁中剪贴板导入 */}
-      <div className="flex-1 flex flex-col min-w-0 min-h-0 bg-[#0B0C0A]">
+      <div
+        className={`${
+          mobilePane === 'inspector' ? 'flex' : 'hidden'
+        } lg:flex flex-1 flex-col min-w-0 min-h-0 bg-[#0B0C0A]`}
+      >
+        <div className="flex lg:hidden items-center justify-between px-3 py-2 bg-[#141713] border-b border-[#252922] shrink-0">
+          <button
+            type="button"
+            onClick={() => setMobilePane('doll')}
+            className="text-xs text-[#FFB800] font-medium cursor-pointer"
+          >
+            ← 返回人偶总览
+          </button>
+          <span className="text-[11px] text-[#8E9587]">{selectedSlotLabel}</span>
+        </div>
         {/* 锁定槽位头栏 */}
         <div className="px-4 py-2.5 bg-[#111310] border-b border-[#252922] flex items-center justify-between gap-2 shrink-0">
           <div className="min-w-0">
@@ -1342,7 +1370,7 @@ export function EquipmentWorkbench({
               )
             )
           }}
-          className={`absolute z-40 w-[315px] bg-[#0B0C0A]/98 border pointer-events-none shadow-2xl ${
+          className={`hidden lg:block absolute z-40 w-[315px] bg-[#0B0C0A]/98 border pointer-events-none shadow-2xl ${
             getRarityColors(hoveredSlotState.rarity, true).border
           }`}
         >

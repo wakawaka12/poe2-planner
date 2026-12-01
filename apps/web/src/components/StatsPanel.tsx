@@ -138,7 +138,7 @@ export function StatsPanel({
 }: StatsPanelProps) {
   if (!calc) {
     return (
-      <aside className="w-[320px] shrink-0 bg-[#111310] border-l border-[#252922] p-4 text-xs text-[#8E9587]">
+      <aside className="w-full lg:w-[320px] shrink-0 bg-[#111310] lg:border-l border-[#252922] p-4 text-xs text-[#8E9587]">
         正在等待 PoB2 计算引擎返回结果...
       </aside>
     );
@@ -282,7 +282,7 @@ export function StatsPanel({
             : '综合 DPS（含异常）';
 
   return (
-    <aside className="w-[320px] shrink-0 bg-[#111310] border-l border-[#252922] flex flex-col h-full overflow-hidden">
+    <aside className="w-full lg:w-[320px] shrink-0 bg-[#111310] lg:border-l border-[#252922] flex flex-col h-full overflow-hidden">
       {/* 顶部技能切换与核心仪表 */}
       <div className="p-3.5 border-b border-[#252922] bg-[#141713] space-y-2">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[#8E9587]">

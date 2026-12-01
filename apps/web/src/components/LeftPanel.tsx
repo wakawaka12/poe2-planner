@@ -326,7 +326,7 @@ export function LeftPanel({
   };
 
   return (
-    <aside className="w-[340px] shrink-0 bg-[#111310] border-r border-[#252922] flex flex-col h-full overflow-hidden">
+    <aside className="w-full lg:w-[340px] shrink-0 bg-[#111310] lg:border-r border-[#252922] flex flex-col h-full overflow-hidden">
       {/* Tab 切换栏 */}
       <div className="grid grid-cols-3 border-b border-[#252922] shrink-0">
         <button

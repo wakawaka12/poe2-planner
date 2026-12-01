@@ -10,6 +10,7 @@ import {
   Link2,
   Maximize2,
   Minimize2,
+  MoreHorizontal,
   PanelLeft,
   PanelRight,
   RefreshCw,
@@ -74,12 +75,271 @@ export function TopBar({
   onExport
 }: TopBarProps) {
   const [exportOpen, setExportOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
 
   const currentClass = classes.find((c) => c.name === buildState?.className);
   const ascendancies = currentClass?.ascendancies ?? [];
 
+  const renderExportMenu = () =>
+    exportOpen ? (
+      <div className="absolute right-0 top-full mt-1 w-56 bg-[#111310] border border-[#363C31] z-50 shadow-2xl">
+        <button
+          type="button"
+          onClick={() => {
+            setExportOpen(false);
+            onExport('build');
+          }}
+          className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 border-b border-[#252922] cursor-pointer"
+        >
+          <Download className="w-3.5 h-3.5 text-[#00E676]" />
+          <div>
+            <div className="text-[#E6E8E3]">导出游戏原生 .build</div>
+            <div className="text-[10px] text-[#8E9587]">放入游戏 BuildPlanner 目录</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setExportOpen(false);
+            onExport('pob_code');
+          }}
+          className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 border-b border-[#252922] cursor-pointer"
+        >
+          <Copy className="w-3.5 h-3.5 text-[#FFB800]" />
+          <div>
+            <div className="text-[#E6E8E3]">复制 PoB2 分享码</div>
+            <div className="text-[10px] text-[#8E9587]">直接粘贴给好友或 pob.cool</div>
+          </div>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setExportOpen(false);
+            onExport('xml');
+          }}
+          className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 cursor-pointer"
+        >
+          <FileCode2 className="w-3.5 h-3.5 text-[#8E9587]" />
+          <div>
+            <div className="text-[#E6E8E3]">导出标准 PoB2 .xml</div>
+            <div className="text-[10px] text-[#8E9587]">桌面版 PoB2 构筑文件</div>
+          </div>
+        </button>
+      </div>
+    ) : null;
+
   return (
-    <header className="h-12 bg-[#111310] border-b border-[#252922] px-3 flex items-center justify-between gap-3 shrink-0 select-none">
+    <header className="bg-[#111310] border-b border-[#252922] shrink-0 select-none relative">
+      {(exportOpen || moreOpen) && (
+        <div
+          onClick={() => {
+            setExportOpen(false);
+            setMoreOpen(false);
+          }}
+          className="fixed inset-0 z-40"
+        />
+      )}
+
+      {/* 手机端紧凑双行顶栏 (< lg) */}
+      <div className="flex lg:hidden flex-col">
+        <div className="h-11 px-2.5 flex items-center justify-between gap-1.5">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="inline-block w-2 h-2 bg-[#FFB800] shrink-0" />
+            <span className="text-xs font-semibold tracking-wider text-[#E6E8E3] whitespace-nowrap">
+              POE2
+            </span>
+            <div className="flex items-center bg-[#171A15] border border-[#252922] text-[10px] whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => onChangeTermMode('zh-CN')}
+                className={`px-1.5 py-0.5 cursor-pointer ${
+                  termMode === 'zh-CN'
+                    ? 'bg-[#22261E] text-[#FFB800] font-semibold'
+                    : 'text-[#8E9587]'
+                }`}
+              >
+                简
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangeTermMode('zh-TW')}
+                className={`px-1.5 py-0.5 border-l border-[#252922] cursor-pointer ${
+                  termMode === 'zh-TW'
+                    ? 'bg-[#22261E] text-[#FFB800] font-semibold'
+                    : 'text-[#8E9587]'
+                }`}
+              >
+                繁
+              </button>
+            </div>
+            {loading && <RefreshCw className="w-3.5 h-3.5 text-[#FFB800] animate-spin shrink-0" />}
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={onOpenHistory}
+              disabled={loading}
+              className="flex items-center gap-1 px-2 py-1 text-[11px] bg-[#171A15] border border-[#252922] text-[#E6E8E3] disabled:opacity-50 cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5 text-[#FFB800]" />
+              <span>历史</span>
+              {historyCount > 0 && (
+                <span className="px-1 text-[9px] bg-[#221E12] text-[#FFB800]">
+                  {historyCount}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenImport}
+              disabled={loading}
+              className="flex items-center gap-1 px-2 py-1 text-[11px] bg-[#171A15] border border-[#252922] text-[#E6E8E3] disabled:opacity-50 cursor-pointer"
+            >
+              <FolderInput className="w-3.5 h-3.5 text-[#FFB800]" />
+              <span>导入</span>
+            </button>
+
+            <div className="relative z-50">
+              <button
+                type="button"
+                onClick={() => {
+                  setMoreOpen(false);
+                  setExportOpen((v) => !v);
+                }}
+                disabled={!buildState || loading}
+                className="flex items-center gap-1 px-2 py-1 text-[11px] font-medium bg-[#FFB800] text-[#0B0C0A] border border-[#FFB800] disabled:opacity-50 cursor-pointer"
+              >
+                <Download className="w-3 h-3" />
+                <span>导出</span>
+              </button>
+              {renderExportMenu()}
+            </div>
+
+            <div className="relative z-50">
+              <button
+                type="button"
+                onClick={() => {
+                  setExportOpen(false);
+                  setMoreOpen((v) => !v);
+                }}
+                aria-label="更多操作"
+                className="p-1.5 bg-[#171A15] border border-[#252922] text-[#E6E8E3] cursor-pointer"
+              >
+                <MoreHorizontal className="w-3.5 h-3.5" />
+              </button>
+              {moreOpen && (
+                <div className="absolute right-0 top-full mt-1 w-44 bg-[#111310] border border-[#363C31] z-50 shadow-2xl text-xs">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onLoadSample();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[#171A15] border-b border-[#252922] text-[#E6E8E3] cursor-pointer"
+                  >
+                    加载示范构筑
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onLoadBlank();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[#171A15] border-b border-[#252922] text-[#8E9587] cursor-pointer flex items-center gap-2"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    新建空白构筑
+                  </button>
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onOpenAccount();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[#171A15] text-[#00E676] cursor-pointer flex items-center gap-2"
+                  >
+                    <Link2 className="w-3.5 h-3.5" />
+                    <span className="truncate">
+                      {accountStatus?.connected
+                        ? `官方账号：${accountStatus.profile?.name || '已绑定'}`
+                        : '绑定 PoE2 官方账号'}
+                    </span>
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {buildState && (
+          <div className="px-2.5 py-1.5 border-t border-[#1D211A] bg-[#0E100D] flex items-center gap-1.5 text-[11px]">
+            <select
+              value={buildState.className}
+              disabled={loading}
+              aria-label="职业"
+              onChange={(e) =>
+                onMutate({ className: e.target.value, ascendClassName: 'None' })
+              }
+              className="flex-1 min-w-0 bg-[#171A15] border border-[#252922] text-[#E6E8E3] px-1.5 py-1 text-[11px] focus:outline-none focus:border-[#FFB800]"
+            >
+              {classes.map((c) => (
+                <option key={c.name} value={c.name}>
+                  {formatTerm(c.nameZhTw, termMode)}
+                </option>
+              ))}
+            </select>
+
+            <select
+              value={buildState.ascendClassName || 'None'}
+              disabled={loading}
+              aria-label="升华"
+              onChange={(e) => onMutate({ ascendClassName: e.target.value })}
+              className="flex-1 min-w-0 bg-[#171A15] border border-[#252922] text-[#E6E8E3] px-1.5 py-1 text-[11px] focus:outline-none focus:border-[#FFB800]"
+            >
+              <option value="None">{formatTerm('未升華', termMode)}</option>
+              {ascendancies.map((a) => (
+                <option key={a.name} value={a.name}>
+                  {formatTerm(a.nameZhTw, termMode)}
+                </option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="text-[#8E9587]">Lv</span>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                defaultValue={buildState.level}
+                key={`m-lv-${buildState.level}`}
+                disabled={loading}
+                onBlur={(e) => {
+                  const lv = Math.max(1, Math.min(100, Number(e.target.value) || 1));
+                  if (lv !== buildState.level) onMutate({ level: lv });
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const lv = Math.max(
+                      1,
+                      Math.min(100, Number((e.target as HTMLInputElement).value) || 1)
+                    );
+                    if (lv !== buildState.level) onMutate({ level: lv });
+                  }
+                }}
+                className="w-12 bg-[#171A15] border border-[#252922] text-[#FFB800] px-1 py-1 text-[11px] text-center focus:outline-none focus:border-[#FFB800]"
+              />
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 桌面端单行工作台顶栏 (>= lg) */}
+      <div className="hidden lg:flex h-12 px-3 items-center justify-between gap-3">
       <div className="flex items-center gap-3 min-w-0">
         <div className="flex items-center gap-2 pr-3 border-r border-[#252922]">
           <span className="inline-block w-2 h-2 bg-[#FFB800]" />
@@ -329,10 +589,13 @@ export function TopBar({
           )}
         </button>
 
-        <div className="relative">
+        <div className="relative z-50">
           <button
             type="button"
-            onClick={() => setExportOpen((v) => !v)}
+            onClick={() => {
+              setMoreOpen(false);
+              setExportOpen((v) => !v);
+            }}
             disabled={!buildState || loading}
             className="flex items-center gap-1.5 px-3 py-1 text-xs font-medium bg-[#FFB800] text-[#0B0C0A] border border-[#FFB800] hover:bg-[#ffc72c] disabled:opacity-50 cursor-pointer"
           >
@@ -341,56 +604,9 @@ export function TopBar({
             <ChevronDown className="w-3.5 h-3.5" />
           </button>
 
-          {exportOpen && (
-            <div
-              onMouseLeave={() => setExportOpen(false)}
-              className="absolute right-0 top-full mt-1 w-56 bg-[#111310] border border-[#363C31] z-50"
-            >
-              <button
-                type="button"
-                onClick={() => {
-                  setExportOpen(false);
-                  onExport('build');
-                }}
-                className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 border-b border-[#252922] cursor-pointer"
-              >
-                <Download className="w-3.5 h-3.5 text-[#00E676]" />
-                <div>
-                  <div className="text-[#E6E8E3]">导出游戏原生 .build</div>
-                  <div className="text-[10px] text-[#8E9587]">放入游戏 BuildPlanner 目录</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setExportOpen(false);
-                  onExport('pob_code');
-                }}
-                className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 border-b border-[#252922] cursor-pointer"
-              >
-                <Copy className="w-3.5 h-3.5 text-[#FFB800]" />
-                <div>
-                  <div className="text-[#E6E8E3]">复制 PoB2 分享码</div>
-                  <div className="text-[10px] text-[#8E9587]">直接粘贴给好友或 pob.cool</div>
-                </div>
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setExportOpen(false);
-                  onExport('xml');
-                }}
-                className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 cursor-pointer"
-              >
-                <FileCode2 className="w-3.5 h-3.5 text-[#8E9587]" />
-                <div>
-                  <div className="text-[#E6E8E3]">导出标准 PoB2 .xml</div>
-                  <div className="text-[10px] text-[#8E9587]">桌面版 PoB2 构筑文件</div>
-                </div>
-              </button>
-            </div>
-          )}
+          {renderExportMenu()}
         </div>
+      </div>
       </div>
     </header>
   );

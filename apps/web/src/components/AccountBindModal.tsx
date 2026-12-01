@@ -203,9 +203,9 @@ export function AccountBindModal({
   );
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-      <div className="w-full max-w-2xl bg-[#111310] border border-[#363C31] flex flex-col max-h-[88vh]">
-        <div className="flex items-center justify-between px-4 py-3 border-b border-[#252922]">
+    <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4">
+      <div className="w-full max-w-2xl bg-[#111310] border border-[#363C31] flex flex-col max-h-[92dvh]">
+        <div className="flex items-center justify-between gap-2 flex-wrap px-3 sm:px-4 py-2.5 sm:py-3 border-b border-[#252922]">
           <div className="flex items-center gap-2.5">
             <Link2 className="w-4 h-4 text-[#FFB800]" />
             <span className="text-sm font-semibold text-[#E6E8E3]">

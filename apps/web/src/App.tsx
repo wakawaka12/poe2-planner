@@ -1,5 +1,14 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Upload, X } from 'lucide-react';
+import {
+  BarChart3,
+  ChevronLeft,
+  ChevronRight,
+  GitBranch,
+  Shield,
+  Sparkles,
+  Upload,
+  X
+} from 'lucide-react';
 import type {
   BuildHistorySource,
   BuildHistorySummary,
@@ -94,6 +103,19 @@ export function App() {
   const [runesMeta, setRunesMeta] = useState<RuneMetaItem[]>([]);
   const [itemBasesMeta, setItemBasesMeta] = useState<ItemBaseMeta[]>([]);
   const [mainView, setMainView] = useState<'tree' | 'equipment'>('tree');
+  const [mobileTab, setMobileTab] = useState<'tree' | 'skills' | 'equipment' | 'stats'>('tree');
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.matchMedia('(max-width: 1023px)').matches : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const mq = window.matchMedia('(max-width: 1023px)');
+    const onChange = (e: MediaQueryListEvent) => setIsMobile(e.matches);
+    setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const [activeJewelNodeId, setActiveJewelNodeId] = useState<number | null>(null);
   const [inspectedSkill, setInspectedSkill] = useState<{
     groupIndex: number;
@@ -557,20 +579,35 @@ export function App() {
     });
   };
 
+  const equippedCount = calc?.state?.items.filter((i) => i.id > 0).length ?? 0;
+  const heroDps =
+    calc?.offence?.combinedDps || calc?.offence?.totalDps || 0;
+  const heroDpsCompact =
+    heroDps >= 1_000_000
+      ? `${(heroDps / 1_000_000).toFixed(1)}M`
+      : heroDps >= 10_000
+        ? `${(heroDps / 1000).toFixed(0)}K`
+        : heroDps > 0
+          ? `${Math.round(heroDps)}`
+          : '';
+
   return (
-    <div className="h-screen w-screen flex flex-col bg-[#0B0C0A] text-[#E6E8E3] overflow-hidden">
+    <div className="h-[100dvh] w-full flex flex-col bg-[#0B0C0A] text-[#E6E8E3] overflow-hidden">
       <TopBar
         buildState={calc?.state ?? null}
         classes={treeMeta?.classes ?? []}
         loading={loading}
         termMode={termMode}
         mainView={mainView}
-        equippedCount={calc?.state?.items.filter((i) => i.id > 0).length ?? 0}
+        equippedCount={equippedCount}
         historyCount={historyItems.length}
         leftCollapsed={leftCollapsed}
         rightCollapsed={rightCollapsed}
         accountStatus={accountStatus}
-        onChangeMainView={setMainView}
+        onChangeMainView={(v) => {
+          setMainView(v);
+          setMobileTab(v === 'tree' ? 'tree' : 'equipment');
+        }}
         onChangeTermMode={handleChangeTermMode}
         onMutate={(m) => void handleMutate(m)}
         onLoadSample={() => void handleLoadSample()}
@@ -586,17 +623,17 @@ export function App() {
 
       {notice && (
         <div
-          className={`px-4 py-1.5 text-xs border-b flex items-center justify-between ${
+          className={`px-3 sm:px-4 py-1.5 text-xs border-b flex items-center justify-between gap-2 shrink-0 ${
             notice.kind === 'err'
               ? 'bg-[#241212] border-[#FF3B30] text-[#FF3B30]'
               : 'bg-[#122016] border-[#00E676] text-[#00E676]'
           }`}
         >
-          <span>{notice.text}</span>
+          <span className="min-w-0 break-words">{notice.text}</span>
           <button
             type="button"
             onClick={() => setNotice(null)}
-            className="hover:opacity-75 cursor-pointer"
+            className="hover:opacity-75 cursor-pointer shrink-0"
           >
             <X className="w-3.5 h-3.5" />
           </button>
@@ -604,7 +641,7 @@ export function App() {
       )}
 
       <div className="flex-1 flex min-h-0 overflow-hidden">
-        {!leftCollapsed && (
+        {((!isMobile && !leftCollapsed) || (isMobile && mobileTab === 'skills')) && (
           <LeftPanel
             xml={xml}
             calc={calc}
@@ -614,77 +651,87 @@ export function App() {
             loading={loading}
             termMode={termMode}
             inspectedSkill={inspectedSkill}
-            onInspectSkill={setInspectedSkill}
+            onInspectSkill={(sel) => {
+              setInspectedSkill(sel);
+              if (isMobile && sel) {
+                setMobileTab('stats');
+              }
+            }}
             onMutate={(m) => void handleMutate(m)}
             onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
-            onOpenEquipmentWorkbench={() => setMainView('equipment')}
+            onOpenEquipmentWorkbench={() => {
+              setMainView('equipment');
+              setMobileTab('equipment');
+            }}
           />
         )}
 
-        <div className="relative flex-1 min-w-0 flex overflow-hidden">
-          {mainView === 'tree' ? (
-            <PassiveTreeCanvas
-              xml={xml}
-              treeMeta={treeMeta}
-              buildState={calc?.state ?? null}
-              loading={loading}
-              termMode={termMode}
-              onMutate={(m) => void handleMutate(m)}
-              onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
-            />
-          ) : (
-            <Suspense
-              fallback={
-                <div className="flex-1 flex items-center justify-center bg-[#0B0C0A] text-xs text-[#8E9587]">
-                  正在加载装备人偶台...
-                </div>
-              }
-            >
-              <EquipmentWorkbench
+        {(!isMobile || mobileTab === 'tree' || mobileTab === 'equipment') && (
+          <div className="relative flex-1 min-w-0 flex overflow-hidden">
+            {(isMobile ? mobileTab === 'tree' : mainView === 'tree') ? (
+              <PassiveTreeCanvas
                 xml={xml}
-                calc={calc}
+                treeMeta={treeMeta}
                 buildState={calc?.state ?? null}
-                runesMeta={runesMeta}
-                uniquesMeta={uniquesMeta}
-                itemBasesMeta={itemBasesMeta}
                 loading={loading}
                 termMode={termMode}
                 onMutate={(m) => void handleMutate(m)}
                 onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
               />
-            </Suspense>
-          )}
-
-          <button
-            type="button"
-            onClick={() => setLeftCollapsedPersist((v) => !v)}
-            title={leftCollapsed ? '展开左侧栏 ([)' : '收起左侧栏 ([)'}
-            aria-label={leftCollapsed ? '展开左侧栏' : '收起左侧栏'}
-            className="absolute left-0 top-1/2 -translate-y-1/2 z-20 w-4 h-16 bg-[#171A15]/95 border border-l-0 border-[#363C31] hover:border-[#FFB800] text-[#8E9587] hover:text-[#FFB800] flex items-center justify-center cursor-pointer"
-          >
-            {leftCollapsed ? (
-              <ChevronRight className="w-3.5 h-3.5" />
             ) : (
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <Suspense
+                fallback={
+                  <div className="flex-1 flex items-center justify-center bg-[#0B0C0A] text-xs text-[#8E9587]">
+                    正在加载装备人偶台...
+                  </div>
+                }
+              >
+                <EquipmentWorkbench
+                  xml={xml}
+                  calc={calc}
+                  buildState={calc?.state ?? null}
+                  runesMeta={runesMeta}
+                  uniquesMeta={uniquesMeta}
+                  itemBasesMeta={itemBasesMeta}
+                  loading={loading}
+                  termMode={termMode}
+                  onMutate={(m) => void handleMutate(m)}
+                  onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
+                />
+              </Suspense>
             )}
-          </button>
 
-          <button
-            type="button"
-            onClick={() => setRightCollapsedPersist((v) => !v)}
-            title={rightCollapsed ? '展开右侧栏 (])' : '收起右侧栏 (])'}
-            aria-label={rightCollapsed ? '展开右侧栏' : '收起右侧栏'}
-            className="absolute right-0 top-1/2 -translate-y-1/2 z-20 w-4 h-16 bg-[#171A15]/95 border border-r-0 border-[#363C31] hover:border-[#FFB800] text-[#8E9587] hover:text-[#FFB800] flex items-center justify-center cursor-pointer"
-          >
-            {rightCollapsed ? (
-              <ChevronLeft className="w-3.5 h-3.5" />
-            ) : (
-              <ChevronRight className="w-3.5 h-3.5" />
-            )}
-          </button>
-        </div>
+            <button
+              type="button"
+              onClick={() => setLeftCollapsedPersist((v) => !v)}
+              title={leftCollapsed ? '展开左侧栏 ([)' : '收起左侧栏 ([)'}
+              aria-label={leftCollapsed ? '展开左侧栏' : '收起左侧栏'}
+              className="hidden lg:flex absolute left-0 top-1/2 -translate-y-1/2 z-20 w-4 h-16 bg-[#171A15]/95 border border-l-0 border-[#363C31] hover:border-[#FFB800] text-[#8E9587] hover:text-[#FFB800] items-center justify-center cursor-pointer"
+            >
+              {leftCollapsed ? (
+                <ChevronRight className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronLeft className="w-3.5 h-3.5" />
+              )}
+            </button>
 
-        {!rightCollapsed && (
+            <button
+              type="button"
+              onClick={() => setRightCollapsedPersist((v) => !v)}
+              title={rightCollapsed ? '展开右侧栏 (])' : '收起右侧栏 (])'}
+              aria-label={rightCollapsed ? '展开右侧栏' : '收起右侧栏'}
+              className="hidden lg:flex absolute right-0 top-1/2 -translate-y-1/2 z-20 w-4 h-16 bg-[#171A15]/95 border border-r-0 border-[#363C31] hover:border-[#FFB800] text-[#8E9587] hover:text-[#FFB800] items-center justify-center cursor-pointer"
+            >
+              {rightCollapsed ? (
+                <ChevronLeft className="w-3.5 h-3.5" />
+              ) : (
+                <ChevronRight className="w-3.5 h-3.5" />
+              )}
+            </button>
+          </div>
+        )}
+
+        {((!isMobile && !rightCollapsed) || (isMobile && mobileTab === 'stats')) && (
           <StatsPanel
             xml={xml}
             calc={calc}
@@ -697,6 +744,86 @@ export function App() {
           />
         )}
       </div>
+
+      {/* 手机端底部 4 Tab 主导航栏 */}
+      <nav
+        aria-label="移动端主视图切换"
+        className="lg:hidden shrink-0 bg-[#111310] border-t border-[#252922] safe-bottom"
+      >
+        <div className="grid grid-cols-4 h-12">
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('tree');
+              setMainView('tree');
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] cursor-pointer ${
+              mobileTab === 'tree'
+                ? 'text-[#FFB800] border-t-2 border-t-[#FFB800] bg-[#171A15] font-semibold'
+                : 'text-[#8E9587]'
+            }`}
+          >
+            <GitBranch className="w-4 h-4" />
+            <span>天赋树</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('skills')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] border-l border-[#1E221B] cursor-pointer ${
+              mobileTab === 'skills'
+                ? 'text-[#FFB800] border-t-2 border-t-[#FFB800] bg-[#171A15] font-semibold'
+                : 'text-[#8E9587]'
+            }`}
+          >
+            <Sparkles className="w-4 h-4" />
+            <span>技能/配置</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setMobileTab('equipment');
+              setMainView('equipment');
+            }}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] border-l border-[#1E221B] cursor-pointer ${
+              mobileTab === 'equipment'
+                ? 'text-[#FFB800] border-t-2 border-t-[#FFB800] bg-[#171A15] font-semibold'
+                : 'text-[#8E9587]'
+            }`}
+          >
+            <div className="relative flex items-center gap-1">
+              <Shield className="w-4 h-4" />
+              {equippedCount > 0 && (
+                <span className="text-[9px] px-1 bg-[#221E12] text-[#FFB800]">
+                  {equippedCount}
+                </span>
+              )}
+            </div>
+            <span>装备</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setMobileTab('stats')}
+            className={`flex flex-col items-center justify-center gap-0.5 text-[11px] border-l border-[#1E221B] cursor-pointer ${
+              mobileTab === 'stats'
+                ? 'text-[#FFB800] border-t-2 border-t-[#FFB800] bg-[#171A15] font-semibold'
+                : 'text-[#8E9587]'
+            }`}
+          >
+            <div className="flex items-center gap-1">
+              <BarChart3 className="w-4 h-4" />
+              {heroDpsCompact && (
+                <span className="text-[9px] text-[#00E676] font-semibold">
+                  {heroDpsCompact}
+                </span>
+              )}
+            </div>
+            <span>属性</span>
+          </button>
+        </div>
+      </nav>
 
       {activeJewelNodeId !== null && (
         <Suspense fallback={null}>
@@ -720,7 +847,7 @@ export function App() {
 
       {/* 导入构筑弹窗 */}
       {importOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4">
           <div
             onDragOver={(e) => e.preventDefault()}
             onDrop={(e) => {
@@ -728,22 +855,22 @@ export function App() {
               const file = e.dataTransfer.files?.[0];
               if (file) void handleImportFileSelected(file);
             }}
-            className="w-full max-w-lg bg-[#111310] border border-[#363C31] p-4 space-y-3"
+            className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#111310] border border-[#363C31] p-3 sm:p-4 space-y-3"
           >
-            <div className="flex items-center justify-between border-b border-[#252922] pb-2">
+            <div className="flex items-center justify-between gap-2 border-b border-[#252922] pb-2">
               <span className="text-xs font-semibold text-[#FFB800]">
                 导入构筑（.build 文件 / PoB2 分享码 / XML / pobb.in / poe2db.tw）
               </span>
               <button
                 type="button"
                 onClick={() => setImportOpen(false)}
-                className="text-[#8E9587] hover:text-[#E6E8E3] cursor-pointer"
+                className="text-[#8E9587] hover:text-[#E6E8E3] cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <div className="flex items-center justify-between gap-2 bg-[#171A15] border border-dashed border-[#363C31] px-3 py-2 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#171A15] border border-dashed border-[#363C31] px-3 py-2 text-xs">
               <input
                 ref={importFileInputRef}
                 type="file"
@@ -805,8 +932,8 @@ export function App() {
 
       {/* 分享码输出弹窗 */}
       {shareCodeModal && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg bg-[#111310] border border-[#363C31] p-4 space-y-3">
+        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4">
+          <div className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#111310] border border-[#363C31] p-3 sm:p-4 space-y-3">
             <div className="flex items-center justify-between border-b border-[#252922] pb-2">
               <span className="text-xs font-semibold text-[#FFB800]">
                 PoB2 分享码（可直接发给好友或粘贴至 pob.cool / PoB2 桌面端）
