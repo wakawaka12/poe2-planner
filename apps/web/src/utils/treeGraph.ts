@@ -9,11 +9,17 @@ export function findShortestPathToNode(
   targetId: number,
   nodeById: Map<number, TreeNodeView>,
   activeWeaponSet: 0 | 1 | 2,
-  weaponSetMap: Map<number, 1 | 2>
+  weaponSetMap: Map<number, 1 | 2>,
+  disconnectedAllowedSet?: Set<number>
 ): number[] {
   if (allocatedSet.has(targetId)) return [];
   const targetNode = nodeById.get(targetId);
   if (!targetNode) return [];
+
+  // 位于半径珠宝可隔空点亮范围内的节点允许直接单独点击激活，无需拉取从起点连过来的整条路径
+  if (disconnectedAllowedSet?.has(targetId)) {
+    return [targetId];
+  }
 
   const canTraverseFrom = (nodeId: number): boolean => {
     const mode = weaponSetMap.get(nodeId) ?? 0;

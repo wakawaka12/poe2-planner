@@ -195,11 +195,53 @@ function enrichSkillTextFields(
   }
 }
 
+function resolveGemDisplayMeta(
+  rawName: string,
+  dict: DictionaryIndex,
+  extraByLower?: Map<string, { nameZhTw?: string; icon?: string }>
+): { name: string; icon?: string } {
+  const direct = lookupGemZhTw(rawName, dict);
+  if (direct) {
+    return { name: direct.name, icon: direct.icon };
+  }
+  const trimmed = rawName.trim();
+  const extraDirect = extraByLower?.get(trimmed.toLowerCase());
+  if (extraDirect?.nameZhTw) {
+    return { name: extraDirect.nameZhTw, icon: extraDirect.icon };
+  }
+
+  const tierMatch = trimmed.match(/^(.*?)\s+(I|II|III|IV|V)$/);
+  if (tierMatch) {
+    const baseEn = tierMatch[1].trim();
+    const roman = tierMatch[2];
+    const baseHit =
+      lookupGemZhTw(baseEn, dict) ??
+      lookupGemZhTw(`${baseEn} Support`, dict) ??
+      lookupGemZhTw(`${baseEn} I`, dict);
+    if (baseHit) {
+      const cleanZh = baseHit.name.replace(/\s+(I|II|III|IV|V)$/, '').trim();
+      return { name: `${cleanZh} ${roman}`, icon: baseHit.icon };
+    }
+    const extraBase =
+      extraByLower?.get(baseEn.toLowerCase()) ??
+      extraByLower?.get(`${baseEn} i`.toLowerCase());
+    if (extraBase?.nameZhTw) {
+      const cleanZh = extraBase.nameZhTw.replace(/\s+(I|II|III|IV|V)$/, '').trim();
+      return { name: `${cleanZh} ${roman}`, icon: extraBase.icon };
+    }
+    const zhBase = translateNameEnToZhTw(baseEn, dict);
+    return { name: `${zhBase} ${roman}` };
+  }
+
+  return { name: translateNameEnToZhTw(trimmed, dict) };
+}
+
 function enrichCalcResult(res: CalcResult, dict: DictionaryIndex): CalcResult {
   if (res.buildInfo?.mainSkillName) {
-    const gemHit = lookupGemZhTw(res.buildInfo.mainSkillName, dict);
-    res.buildInfo.mainSkillNameZhTw =
-      gemHit?.name ?? translateNameEnToZhTw(res.buildInfo.mainSkillName, dict);
+    res.buildInfo.mainSkillNameZhTw = resolveGemDisplayMeta(
+      res.buildInfo.mainSkillName,
+      dict
+    ).name;
   }
   if (!res.state) return res;
   res.state.classNameZhTw = CLASS_ZH_TW[res.state.className] ?? res.state.className;
@@ -208,34 +250,26 @@ function enrichCalcResult(res: CalcResult, dict: DictionaryIndex): CalcResult {
 
   for (const group of res.state.skills) {
     for (const gem of group.gems) {
-      const entry = lookupGemZhTw(gem.nameSpec, dict);
-      if (entry) {
-        gem.nameZhTw = entry.name;
-        gem.icon = entry.icon;
-      } else if (gem.nameSpec) {
-        gem.nameZhTw = translateNameEnToZhTw(gem.nameSpec, dict);
+      if (gem.nameSpec) {
+        const meta = resolveGemDisplayMeta(gem.nameSpec, dict);
+        gem.nameZhTw = meta.name;
+        if (meta.icon) gem.icon = meta.icon;
       }
       enrichSkillTextFields(gem, dict);
     }
 
     for (const act of group.activeSkills ?? []) {
       if (act.name) {
-        const entry = lookupGemZhTw(act.name, dict);
-        if (entry) {
-          act.nameZhTw = entry.name;
-          act.icon = entry.icon;
-        } else {
-          act.nameZhTw = translateNameEnToZhTw(act.name, dict);
-        }
+        const meta = resolveGemDisplayMeta(act.name, dict);
+        act.nameZhTw = meta.name;
+        if (meta.icon) act.icon = meta.icon;
       }
       if (act.triggeredBy) {
-        const trigEntry = lookupGemZhTw(act.triggeredBy, dict);
-        act.triggeredByZhTw = trigEntry?.name ?? translateNameEnToZhTw(act.triggeredBy, dict);
+        act.triggeredByZhTw = resolveGemDisplayMeta(act.triggeredBy, dict).name;
       }
-      act.supportNamesZhTw = (act.supportNames ?? []).map((supName) => {
-        const supEntry = lookupGemZhTw(supName, dict);
-        return supEntry?.name ?? translateNameEnToZhTw(supName, dict);
-      });
+      act.supportNamesZhTw = (act.supportNames ?? []).map(
+        (supName) => resolveGemDisplayMeta(supName, dict).name
+      );
       enrichSkillTextFields(act, dict);
     }
   }
@@ -369,7 +403,7 @@ async function main() {
   try {
     const gemCatalog = await pobPool.getGemCatalog();
     const catalogByLower = new Map(
-      Object.entries(gemCatalog).map(([name, info]) => [name.toLowerCase(), info])
+      Object.entries(gemCatalog).map(([name, info]) => [name.toLowerCase(), { name, info }])
     );
     for (const [gemName, info] of Object.entries(gemCatalog)) {
       const targetGemId = info.pobGemId || info.gameId;
@@ -391,12 +425,55 @@ async function main() {
           );
         }
       }
+
+      // 将 PoB2 原生辅助宝石（含 I / II / III 阶级变体）及族谱信息补齐进前端目录
+      const lowName = gemName.toLowerCase();
+      const existing = gemsByRefMap.get(lowName);
+      if (existing) {
+        existing.tier = info.tier ?? existing.tier ?? 0;
+        existing.gemFamily = info.gemFamily || existing.gemFamily || '';
+        existing.naturalMaxLevel = info.naturalMaxLevel ?? (existing.isSupport ? 1 : 20);
+        existing.variantId = info.variantId || existing.variantId;
+        existing.gameId = info.gameId || existing.gameId;
+      } else if (info.isSupport) {
+        const familyHit = info.gemFamily
+          ? gemsByRefMap.get(info.gemFamily.toLowerCase()) ??
+            gemsByRefMap.get(`${info.gemFamily} i`.toLowerCase())
+          : undefined;
+        const resolved = resolveGemDisplayMeta(gemName, dictIndex, gemsByRefMap);
+        const created: GemMetaItem = {
+          nameZhTw: resolved.name,
+          refName: gemName,
+          category: 'Support Gem',
+          isSupport: true,
+          tier: info.tier ?? 0,
+          gemFamily: info.gemFamily || '',
+          naturalMaxLevel: info.naturalMaxLevel ?? 1,
+          variantId: info.variantId || undefined,
+          gameId: info.gameId || undefined,
+          icon: resolved.icon ?? familyHit?.icon
+        };
+        gemsByRefMap.set(lowName, created);
+      }
     }
+
+    gemsMeta.length = 0;
+    gemsMeta.push(...gemsByRefMap.values());
+    gemsMeta.sort((a, b) => {
+      if (a.isSupport !== b.isSupport) return a.isSupport ? 1 : -1;
+      const famA = (a.gemFamily || a.refName).toLowerCase();
+      const famB = (b.gemFamily || b.refName).toLowerCase();
+      if (famA !== famB) return famA.localeCompare(famB);
+      const tierDiff = (a.tier ?? 0) - (b.tier ?? 0);
+      if (tierDiff !== 0) return tierDiff;
+      return a.refName.localeCompare(b.refName);
+    });
+
     let enrichedCount = 0;
     const skillDescByLower = new Map<string, string>();
     for (const gemItem of gemsMeta) {
       const hit =
-        gemCatalog[gemItem.refName] ?? catalogByLower.get(gemItem.refName.toLowerCase());
+        gemCatalog[gemItem.refName] ?? catalogByLower.get(gemItem.refName.toLowerCase())?.info;
       if (hit?.description) {
         gemItem.descriptionZhTw = translateSkillLineEnToZhTw(hit.description, dictIndex).text;
         skillDescByLower.set(gemItem.refName.toLowerCase(), gemItem.descriptionZhTw);

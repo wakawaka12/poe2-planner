@@ -594,6 +594,7 @@ local function extract_build_state()
       end
     end
 
+    local isoSeen = {}
     for id, node in pairs(spec.allocNodes) do
       if type(id) == "number" and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
         table.insert(nodes, id)
@@ -604,11 +605,24 @@ local function extract_build_state()
           table.insert(ws2, id)
         end
         local hasLeap = node.intuitiveLeapLikesAffecting and #node.intuitiveLeapLikesAffecting > 0
-        if hasLeap or node.connectedToStart == false then
+        if (hasLeap or node.connectedToStart == false) and not isoSeen[id] then
+          isoSeen[id] = true
           table.insert(disconnectedAllowedNodes, id)
         end
         if node.isFreeAllocate == true then
           table.insert(freeAllocatedNodes, id)
+        end
+      end
+    end
+    -- 同时导出当前半径珠宝可隔空点亮但尚未点击的节点，供前端画布直连点击分配
+    if spec.nodes then
+      for id, node in pairs(spec.nodes) do
+        if type(id) == "number" and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
+          local hasLeap = node.intuitiveLeapLikesAffecting and #node.intuitiveLeapLikesAffecting > 0
+          if hasLeap and not isoSeen[id] then
+            isoSeen[id] = true
+            table.insert(disconnectedAllowedNodes, id)
+          end
         end
       end
     end
@@ -860,17 +874,36 @@ local function extract_build_state()
         local gems = json_array({})
         if group.gemList then
           for kIdx, gem in ipairs(group.gemList) do
-            local ge = (gem.gemData and gem.gemData.grantedEffect) or gem.grantedEffect
+            local gd = gem.gemData
+            local ge = (gd and gd.grantedEffect) or gem.grantedEffect
+            local de = gem.displayEffect
             local isSup = (ge and ge.support == true) or false
-            local gemText = extract_granted_effect_text(ge, gem.gemData, gem.level, gem.quality)
+            local baseLevel = tonumber(gem.level) or 1
+            local effLevel = (de and tonumber(de.level)) or baseLevel
+            local baseQuality = tonumber(gem.quality) or 0
+            local effQuality = (de and tonumber(de.quality)) or baseQuality
+            local gemText = extract_granted_effect_text(ge, gd, effLevel, effQuality)
+            local isSupporting = false
+            if isSup and de and de.isSupporting and next(de.isSupporting) ~= nil then
+              isSupporting = true
+            end
             table.insert(gems, {
               index = kIdx,
-              nameSpec = gem.nameSpec or (gem.gemData and gem.gemData.name) or "",
-              gemId = gem.gemId or (gem.gemData and gem.gemData.id) or "",
-              level = tonumber(gem.level) or 1,
-              quality = tonumber(gem.quality) or 0,
+              nameSpec = gem.nameSpec or (gd and gd.name) or "",
+              gemId = gem.gemId or (gd and gd.id) or "",
+              level = baseLevel,
+              quality = baseQuality,
+              effectiveLevel = effLevel,
+              levelBonus = effLevel - baseLevel,
+              effectiveQuality = effQuality,
+              qualityBonus = effQuality - baseQuality,
               enabled = gem.enabled ~= false,
               isSupport = isSup,
+              tier = (gd and tonumber(gd.Tier)) or 0,
+              gemFamily = (gd and type(gd.gemFamily) == "string") and gd.gemFamily or "",
+              naturalMaxLevel = (gd and tonumber(gd.naturalMaxLevel)) or (isSup and 1 or 20),
+              isSupporting = isSupporting,
+              superseded = (de and de.superseded == true) or false,
               description = gemText.description,
               tagString = gemText.tagString,
               statLines = gemText.statLines,
@@ -1247,6 +1280,14 @@ local function apply_mutations(mut)
     local g = build.skillsTab.socketGroupList[mut.updateGem.groupIndex]
     local gem = g and g.gemList and g.gemList[mut.updateGem.gemIndex]
     if gem then
+      if type(mut.updateGem.nameSpec) == "string" and mut.updateGem.nameSpec ~= "" and mut.updateGem.nameSpec ~= gem.nameSpec then
+        gem.nameSpec = mut.updateGem.nameSpec
+        gem.gemId = nil
+        gem.variantId = nil
+        gem.skillId = nil
+        gem.gemData = nil
+        gem.grantedEffect = nil
+      end
       if mut.updateGem.level ~= nil then gem.level = tonumber(mut.updateGem.level) or gem.level end
       if mut.updateGem.quality ~= nil then gem.quality = tonumber(mut.updateGem.quality) or gem.quality end
       build.skillsTab:ProcessSocketGroup(g)
@@ -1359,6 +1400,9 @@ local function apply_mutations(mut)
       slot:SetSelItemId(item.id)
       build.itemsTab:UpdateSockets()
       build.itemsTab:PopulateSlots()
+      if build.spec and build.spec.BuildAllDependsAndPaths then
+        build.spec:BuildAllDependsAndPaths()
+      end
     end
   end
 
@@ -1369,6 +1413,9 @@ local function apply_mutations(mut)
       slot:SetSelItemId(0)
       build.itemsTab:UpdateSockets()
       build.itemsTab:PopulateSlots()
+      if build.spec and build.spec.BuildAllDependsAndPaths then
+        build.spec:BuildAllDependsAndPaths()
+      end
     end
   end
 
@@ -1406,6 +1453,9 @@ while true do
             variantId = (type(gd.variantId) == "string") and gd.variantId or "",
             grantedEffectId = (type(gd.grantedEffectId) == "string") and gd.grantedEffectId or "",
             isSupport = (ge and ge.support == true) or false,
+            tier = tonumber(gd.Tier) or 0,
+            gemFamily = (type(gd.gemFamily) == "string") and gd.gemFamily or "",
+            naturalMaxLevel = tonumber(gd.naturalMaxLevel) or ((ge and ge.support == true) and 1 or 20),
           }
         end
       end

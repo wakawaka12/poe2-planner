@@ -5,7 +5,19 @@
 
 ---
 
-## 一、版本演进时间线（v0.1 → v0.4）
+## 一、版本演进时间线（v0.1 → v0.4.1）
+
+### v0.4.1 · 半径珠宝隔空导入、辅助宝石阶级与技能联动修复（2026-12-01）
+- **修复 `.build` 反向导入与画布无法隔空点亮半径珠宝节点**
+  - [packages/build-converter/src/index.ts](file:///D:/projects/poe2-planner/packages/build-converter/src/index.ts)：引入 `0_5` 天赋精确坐标公式与 `1.2` 倍率 `jewelRadius` 表，对 `.build` 孤岛天赋自动反推 `From Nothing`（Core Keystone `Small` 半径）与 `Controlled Metamorphosis`（8 档 Ring）并写入 `<Item>` / `<Socket>`，避免被 PoB2 `BuildAllDependsAndPaths` 静默裁剪。
+  - [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua)：在 `disconnectedAllowedNodes` 中同时导出当前半径珠宝覆盖的未点击节点，并在 `socketJewel`/`unsocketJewel` 后主动刷新 `BuildAllDependsAndPaths`。
+  - [treeGraph.ts](file:///D:/projects/poe2-planner/apps/web/src/utils/treeGraph.ts) / [PassiveTreeCanvas.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/PassiveTreeCanvas.tsx)：修复 `findShortestPathToNode` 将可隔空点亮节点误当作 `startIds` 导致返回空路径的 Bug，支持直接单击点亮与正确剪枝。
+- **区分辅助宝石阶级（`T1–T5` / `I·II·III`）与同家族切换**
+  - [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 与 [apps/server/src/index.ts](file:///D:/projects/poe2-planner/apps/server/src/index.ts)：从 `Gems.lua` 导出 `tier`、`gemFamily`、`naturalMaxLevel`，在 `/api/meta/gems` 补全 `Rapid Attacks I / II / III` 等全量辅助阶级变体及中文映射。
+  - [LeftPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/LeftPanel.tsx)：新增 `全部/主动/辅T1~T5` 搜索过滤与阶位徽标，去除固定 1 级辅助宝石的无效 `Lv 1~40` 输入框，提供同家族 `I / II / III` 一键切换按钮。
+- **打通技能宝石与装备/符文词条联动显示**
+  - [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua)：读取 PoB2 `gem.displayEffect` 导出 `effectiveLevel`、`levelBonus`、`effectiveQuality`、`qualityBonus`、`isSupporting`、`superseded`，并使用生效等级/品质重新提取技能词条说明。
+  - [LeftPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/LeftPanel.tsx)：在技能行直观展示装备/符文带来的 `+N` 等级/品质加成与实际生效等级，并标注“被覆盖/未生效”状态。
 
 ### v0.4 · 域名合规上线与计算精准化（2026-12-01）
 - **`7bba6bd`** `docs: 新增 PoE2 配装模拟器后续迭代规划与 OAuth 上线清单`

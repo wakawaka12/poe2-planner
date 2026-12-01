@@ -187,6 +187,7 @@ export function LeftPanel({
   // 技能搜索与详情展开状态
   const [addingToGroup, setAddingToGroup] = useState<number | null>(null);
   const [gemQuery, setGemQuery] = useState('');
+  const [gemTierFilter, setGemTierFilter] = useState<'all' | 'active' | 1 | 2 | 3 | 4 | 5>('all');
   const [newGroupQuery, setNewGroupQuery] = useState('');
   const [expandedSkillGroups, setExpandedSkillGroups] = useState<Record<number, boolean>>({});
   const [selectedActiveByGroup, setSelectedActiveByGroup] = useState<Record<number, number>>({});
@@ -213,18 +214,48 @@ export function LeftPanel({
     result: ItemCompareResult;
   } | null>(null);
 
+  const supportVariantsByFamily = useMemo(() => {
+    const map = new Map<string, GemMetaItem[]>();
+    for (const g of gemsMeta) {
+      if (!g.isSupport) continue;
+      const fam = (g.gemFamily || g.refName.replace(/\s+(I|II|III|IV|V)$/, '')).trim().toLowerCase();
+      if (!fam) continue;
+      const list = map.get(fam) ?? [];
+      list.push(g);
+      map.set(fam, list);
+    }
+    for (const [k, list] of map.entries()) {
+      list.sort((a, b) => (a.tier ?? 0) - (b.tier ?? 0) || a.refName.localeCompare(b.refName));
+      map.set(k, list);
+    }
+    return map;
+  }, [gemsMeta]);
+
+  const gemMetaByRefLower = useMemo(() => {
+    const m = new Map<string, GemMetaItem>();
+    for (const g of gemsMeta) {
+      m.set(g.refName.toLowerCase(), g);
+    }
+    return m;
+  }, [gemsMeta]);
+
   const filteredGems = useMemo(() => {
     const terms = expandCnQueryToTerms(gemQuery);
-    if (terms.length === 0) return gemsMeta.slice(0, 16);
+    const pool = gemsMeta.filter((g) => {
+      if (gemTierFilter === 'active') return !g.isSupport;
+      if (typeof gemTierFilter === 'number') return g.isSupport && (g.tier ?? 0) === gemTierFilter;
+      return true;
+    });
+    if (terms.length === 0) return pool.slice(0, 20);
     const out: GemMetaItem[] = [];
-    for (const g of gemsMeta) {
-      if (matchesExpandedTerms(`${g.nameZhTw} ${g.refName} ${g.category}`, terms)) {
+    for (const g of pool) {
+      if (matchesExpandedTerms(`${g.nameZhTw} ${g.refName} ${g.category} T${g.tier ?? ''}`, terms)) {
         out.push(g);
-        if (out.length >= 24) break;
+        if (out.length >= 28) break;
       }
     }
     return out;
-  }, [gemQuery, gemsMeta]);
+  }, [gemQuery, gemTierFilter, gemsMeta]);
 
   const filteredNewGroupGems = useMemo(() => {
     const terms = expandCnQueryToTerms(newGroupQuery);
@@ -1110,7 +1141,33 @@ export function LeftPanel({
 
                   {/* 向当前技能组添加宝石下拉框 */}
                   {addingToGroup === group.index && (
-                    <div className="p-2 border-b border-[#252922] bg-[#0B0C0A]">
+                    <div className="p-2 border-b border-[#252922] bg-[#0B0C0A] space-y-1.5">
+                      <div className="flex flex-wrap gap-1 text-[10px]">
+                        {(
+                          [
+                            ['all', '全部'],
+                            ['active', '主动'],
+                            [1, '辅T1'],
+                            [2, '辅T2'],
+                            [3, '辅T3'],
+                            [4, '辅T4'],
+                            [5, '辅T5']
+                          ] as const
+                        ).map(([val, label]) => (
+                          <button
+                            key={String(val)}
+                            type="button"
+                            onClick={() => setGemTierFilter(val)}
+                            className={`px-1.5 py-0.5 border cursor-pointer ${
+                              gemTierFilter === val
+                                ? 'border-[#00E676] text-[#00E676] bg-[#0E1E14]'
+                                : 'border-[#252922] text-[#8E9587] hover:text-[#E6E8E3]'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        ))}
+                      </div>
                       <input
                         type="text"
                         value={gemQuery}
@@ -1118,7 +1175,7 @@ export function LeftPanel({
                         placeholder="搜索辅助/主动宝石 (支持简搜繁)..."
                         className="w-full bg-[#171A15] border border-[#252922] px-2 py-1 text-xs text-[#E6E8E3] focus:outline-none focus:border-[#00E676]"
                       />
-                      <div className="mt-1 max-h-36 overflow-y-auto divide-y divide-[#1A1D17] border border-[#252922]">
+                      <div className="max-h-40 overflow-y-auto divide-y divide-[#1A1D17] border border-[#252922]">
                         {filteredGems.map((g) => (
                           <button
                             key={g.refName}
@@ -1156,6 +1213,11 @@ export function LeftPanel({
                                 <span className="truncate">
                                   {formatTerm(g.nameZhTw, termMode)}
                                 </span>
+                                {g.isSupport && (g.tier ?? 0) > 0 && (
+                                  <span className="text-[9px] px-1 border border-[#274231] bg-[#101C15] text-[#6EE7B7] shrink-0">
+                                    T{g.tier}
+                                  </span>
+                                )}
                               </span>
                               <span className="text-[10px] text-[#8E9587] shrink-0">
                                 {g.refName}
@@ -1183,6 +1245,32 @@ export function LeftPanel({
                           (gem.statLines?.length ?? 0) > 0
                       );
                       const isGemExpanded = !!expandedGems[gemKey];
+                      const catalogHit = gemMetaByRefLower.get(gem.nameSpec.toLowerCase());
+                      const gemTier = gem.tier || catalogHit?.tier || 0;
+                      const gemFamilyKey = (
+                        gem.gemFamily ||
+                        catalogHit?.gemFamily ||
+                        gem.nameSpec.replace(/\s+(I|II|III|IV|V)$/, '')
+                      )
+                        .trim()
+                        .toLowerCase();
+                      const familyVariants =
+                        gem.isSupport && gemFamilyKey
+                          ? supportVariantsByFamily.get(gemFamilyKey) ?? []
+                          : [];
+                      const isFixedSupportLevel =
+                        gem.isSupport && (gem.naturalMaxLevel ?? catalogHit?.naturalMaxLevel ?? 1) <= 1;
+                      const lvBonus = gem.levelBonus ?? 0;
+                      const effLevel = gem.effectiveLevel ?? gem.level;
+                      const qBonus = gem.qualityBonus ?? 0;
+                      const effQuality = gem.effectiveQuality ?? gem.quality;
+                      const hasActiveSkillsInGroup = (group.activeSkills?.length ?? 0) > 0;
+                      const isInactiveSupport =
+                        gem.isSupport &&
+                        gem.enabled &&
+                        hasActiveSkillsInGroup &&
+                        gem.isSupporting === false &&
+                        !gem.superseded;
 
                       return (
                         <div key={gemKey}>
@@ -1227,10 +1315,10 @@ export function LeftPanel({
                                   />
                                 )}
                                 <div className="min-w-0 flex-1">
-                                  <div className="flex items-center gap-1 min-w-0">
+                                  <div className="flex items-center gap-1 min-w-0 flex-wrap">
                                     <span
                                       className={`truncate ${
-                                        !gem.enabled
+                                        !gem.enabled || isInactiveSupport || gem.superseded
                                           ? 'text-[#5A6055] line-through'
                                           : gem.isSupport
                                             ? 'text-[#A8D5BA]'
@@ -1239,9 +1327,31 @@ export function LeftPanel({
                                     >
                                       {formatTerm(gem.nameZhTw, termMode) || gem.nameSpec}
                                     </span>
-                                    {gem.quality > 0 && (
-                                      <span className="text-[9px] px-1 bg-[#131C22] border border-[#233947] text-[#38BDF8] shrink-0">
-                                        Q{gem.quality}%
+                                    {gem.isSupport && gemTier > 0 && (
+                                      <span className="text-[9px] px-1 bg-[#101C15] border border-[#274231] text-[#6EE7B7] shrink-0">
+                                        T{gemTier}
+                                      </span>
+                                    )}
+                                    {gem.isSupport && gem.enabled && gem.superseded && (
+                                      <span className="text-[9px] px-1 bg-[#221A0E] border border-[#5A421A] text-[#FFB800] shrink-0">
+                                        被覆盖
+                                      </span>
+                                    )}
+                                    {isInactiveSupport && (
+                                      <span className="text-[9px] px-1 bg-[#221212] border border-[#532626] text-[#F87171] shrink-0">
+                                        未生效
+                                      </span>
+                                    )}
+                                    {(gem.quality > 0 || qBonus !== 0) && (
+                                      <span
+                                        title={
+                                          qBonus !== 0
+                                            ? `基础品质 ${gem.quality}% + 加成 ${qBonus > 0 ? `+${qBonus}` : qBonus}% = ${effQuality}%`
+                                            : undefined
+                                        }
+                                        className="text-[9px] px-1 bg-[#131C22] border border-[#233947] text-[#38BDF8] shrink-0"
+                                      >
+                                        Q{gem.quality}%{qBonus !== 0 ? (qBonus > 0 ? `+${qBonus}%` : `${qBonus}%`) : ''}
                                       </span>
                                     )}
                                     {hasGemDesc &&
@@ -1261,28 +1371,75 @@ export function LeftPanel({
                             </div>
 
                             <div className="flex items-center gap-1 shrink-0 text-[11px]">
-                              <span className="text-[#5A6055]">Lv</span>
-                              <input
-                                type="number"
-                                min={1}
-                                max={40}
-                                defaultValue={gem.level}
-                                key={`lv-${group.index}-${gem.index}-${gem.level}`}
-                                disabled={loading}
-                                onBlur={(e) => {
-                                  const lv = Math.max(1, Math.min(40, Number(e.target.value) || 1));
-                                  if (lv !== gem.level) {
-                                    onMutate({
-                                      updateGem: {
-                                        groupIndex: group.index,
-                                        gemIndex: gem.index,
-                                        level: lv
+                              {familyVariants.length > 1 && (
+                                <div className="flex items-center border border-[#252922] bg-[#0B0C0A]">
+                                  {familyVariants.map((variant) => {
+                                    const romanMatch = variant.refName.match(/\s+(I|II|III|IV|V)$/);
+                                    const btnLabel = romanMatch ? romanMatch[1] : `T${variant.tier ?? '?'}`;
+                                    const active =
+                                      variant.refName.toLowerCase() === gem.nameSpec.toLowerCase();
+                                    return (
+                                      <button
+                                        key={variant.refName}
+                                        type="button"
+                                        disabled={loading || active}
+                                        title={`切换为 ${formatTerm(variant.nameZhTw, termMode)}（${variant.refName}）`}
+                                        onClick={() =>
+                                          onMutate({
+                                            updateGem: {
+                                              groupIndex: group.index,
+                                              gemIndex: gem.index,
+                                              nameSpec: variant.refName,
+                                              level: 1
+                                            }
+                                          })
+                                        }
+                                        className={`px-1 py-0.5 text-[10px] cursor-pointer ${
+                                          active
+                                            ? 'bg-[#122B1B] text-[#00E676] font-medium'
+                                            : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                                        }`}
+                                      >
+                                        {btnLabel}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                              {!isFixedSupportLevel && (
+                                <>
+                                  <span className="text-[#5A6055]">Lv</span>
+                                  <input
+                                    type="number"
+                                    min={1}
+                                    max={40}
+                                    defaultValue={gem.level}
+                                    key={`lv-${group.index}-${gem.index}-${gem.level}`}
+                                    disabled={loading}
+                                    onBlur={(e) => {
+                                      const lv = Math.max(1, Math.min(40, Number(e.target.value) || 1));
+                                      if (lv !== gem.level) {
+                                        onMutate({
+                                          updateGem: {
+                                            groupIndex: group.index,
+                                            gemIndex: gem.index,
+                                            level: lv
+                                          }
+                                        });
                                       }
-                                    });
-                                  }
-                                }}
-                                className="w-10 bg-[#0B0C0A] border border-[#252922] text-center py-0.5 text-[#E6E8E3] focus:outline-none focus:border-[#FFB800]"
-                              />
+                                    }}
+                                    className="w-10 bg-[#0B0C0A] border border-[#252922] text-center py-0.5 text-[#E6E8E3] focus:outline-none focus:border-[#FFB800]"
+                                  />
+                                </>
+                              )}
+                              {lvBonus !== 0 && (
+                                <span
+                                  title={`基础 Lv ${gem.level}，受装备/符文/天赋联动后实际生效 Lv ${effLevel}`}
+                                  className="px-1 py-0.5 text-[10px] bg-[#131C22] border border-[#233947] text-[#38BDF8] font-medium"
+                                >
+                                  {lvBonus > 0 ? `+${lvBonus}` : lvBonus}
+                                </span>
+                              )}
                               {group.source && gem.index === 1 ? (
                                 <span className="text-[9px] px-1 text-[#5A6055]">固有</span>
                               ) : (
@@ -1308,6 +1465,12 @@ export function LeftPanel({
 
                           {isGemExpanded && hasGemDesc && (
                             <div className="px-2.5 py-2 bg-[#0D0F0C] border-t border-[#1D211A] space-y-1.5 text-[10px]">
+                              {lvBonus !== 0 && (
+                                <div className="text-[10px] text-[#38BDF8]">
+                                  当前生效：Lv {effLevel}（基础 Lv {gem.level}，装备/符文/天赋{' '}
+                                  {lvBonus > 0 ? `+${lvBonus}` : lvBonus}）
+                                </div>
+                              )}
                               {(gem.tagsZhTw?.length ?? 0) > 0 && (
                                 <div className="flex flex-wrap gap-1">
                                   {gem.tagsZhTw!.map((tg, idx) => (

@@ -128,8 +128,17 @@ export interface GemState {
   gemId: string;
   level: number;
   quality: number;
+  effectiveLevel?: number;
+  levelBonus?: number;
+  effectiveQuality?: number;
+  qualityBonus?: number;
   enabled: boolean;
   isSupport: boolean;
+  tier?: number;
+  gemFamily?: string;
+  naturalMaxLevel?: number;
+  isSupporting?: boolean;
+  superseded?: boolean;
   icon?: string;
   description?: string;
   descriptionZhTw?: string;
@@ -498,7 +507,7 @@ export interface BuildMutations {
   };
   toggleGroup?: { groupIndex: number; enabled: boolean };
   toggleGem?: { groupIndex: number; gemIndex: number; enabled: boolean };
-  updateGem?: { groupIndex: number; gemIndex: number; level?: number; quality?: number };
+  updateGem?: { groupIndex: number; gemIndex: number; level?: number; quality?: number; nameSpec?: string };
   addGem?: { groupIndex: number; nameSpec: string; level?: number; quality?: number };
   addSkillGroup?: { gemNameSpec: string; label?: string };
   removeGem?: { groupIndex: number; gemIndex: number };
@@ -666,6 +675,11 @@ export interface GemMetaItem {
   refName: string;
   category: string;
   isSupport: boolean;
+  tier?: number;
+  gemFamily?: string;
+  naturalMaxLevel?: number;
+  variantId?: string;
+  gameId?: string;
   icon?: string;
   descriptionZhTw?: string;
   tagsZhTw?: string[];

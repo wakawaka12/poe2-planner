@@ -270,6 +270,11 @@ export function PassiveTreeCanvas({
     [buildState?.tree.alternateStartNodes]
   );
 
+  const disconnectedAllowedSet = useMemo(
+    () => new Set<number>(buildState?.tree.disconnectedAllowedNodes ?? []),
+    [buildState?.tree.disconnectedAllowedNodes]
+  );
+
   const rootNodeIds = useMemo(() => {
     if (!treeMeta || !buildState) return [];
     const cls = treeMeta.classes.find((c) => c.name === buildState.className);
@@ -295,11 +300,13 @@ export function PassiveTreeCanvas({
     for (const altId of buildState.tree.alternateStartNodes ?? []) {
       rootSetLocal.add(altId);
     }
-    for (const isoId of buildState.tree.disconnectedAllowedNodes ?? []) {
-      rootSetLocal.add(isoId);
+    for (const isoId of disconnectedAllowedSet) {
+      if (allocatedSet.has(isoId)) {
+        rootSetLocal.add(isoId);
+      }
     }
     return [...rootSetLocal];
-  }, [treeMeta, buildState, nodeById]);
+  }, [treeMeta, buildState, nodeById, disconnectedAllowedSet, allocatedSet]);
 
   const matchedIds = useMemo(() => {
     if (!treeMeta) return new Set<number>();
@@ -391,9 +398,18 @@ export function PassiveTreeCanvas({
       inspectedNodeId,
       nodeById,
       brush,
-      weaponSetMap
+      weaponSetMap,
+      disconnectedAllowedSet
     );
-  }, [inspectedNodeId, allocatedSet, rootNodeIds, nodeById, brush, weaponSetMap]);
+  }, [
+    inspectedNodeId,
+    allocatedSet,
+    rootNodeIds,
+    nodeById,
+    brush,
+    weaponSetMap,
+    disconnectedAllowedSet
+  ]);
 
   const hoverValidation = useMemo(() => {
     if (hoverPath.length === 0 || !buildState) return { ok: true as const };
@@ -942,7 +958,8 @@ export function PassiveTreeCanvas({
       // 取消该节点，并用 BFS 自动剪除孤立分支（允许在超点时自由回退）
       setCapWarning('');
       nextAllocated.delete(node.id);
-      const pruned = pruneDisconnectedNodes(rootNodeIds, nextAllocated, nodeById);
+      const pruneRoots = rootNodeIds.filter((rid) => nextAllocated.has(rid) || !disconnectedAllowedSet.has(rid));
+      const pruned = pruneDisconnectedNodes(pruneRoots, nextAllocated, nodeById);
       const finalNodes = [...pruned];
       onMutate({
         tree: {
@@ -959,7 +976,8 @@ export function PassiveTreeCanvas({
         node.id,
         nodeById,
         brush,
-        weaponSetMap
+        weaponSetMap,
+        disconnectedAllowedSet
       );
       if (path.length === 0) return;
 

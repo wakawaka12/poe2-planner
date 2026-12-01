@@ -101,6 +101,33 @@ interface TreeClassLookupEntry {
   >;
 }
 
+const JEWEL_DISTANCE_MULTIPLIER = 1.2;
+const FROM_NOTHING_OUTER_SQ = (1000 * JEWEL_DISTANCE_MULTIPLIER) ** 2;
+
+const METAMORPHOSIS_RINGS: Array<{ label: string; innerSq: number; outerSq: number }> = [
+  { label: 'Very Small Ring', inner: 650, outer: 950 },
+  { label: 'Small Ring', inner: 800, outer: 1100 },
+  { label: 'Medium-Small Ring', inner: 950, outer: 1250 },
+  { label: 'Medium Ring', inner: 1100, outer: 1400 },
+  { label: 'Medium-Large Ring', inner: 1250, outer: 1550 },
+  { label: 'Large Ring', inner: 1400, outer: 1700 },
+  { label: 'Very Large Ring', inner: 1650, outer: 1950 },
+  { label: 'Massive Ring', inner: 1800, outer: 2100 }
+].map((r) => ({
+  label: r.label,
+  innerSq: (r.inner * JEWEL_DISTANCE_MULTIPLIER) ** 2,
+  outerSq: (r.outer * JEWEL_DISTANCE_MULTIPLIER) ** 2
+}));
+
+interface InferredRadiusJewel {
+  kind: 'from_nothing' | 'controlled_metamorphosis';
+  socketNodeId: number;
+  keystoneName?: string;
+  ringLabel?: string;
+  seedNodeIds: number[];
+  coveredNodeIds: Set<number>;
+}
+
 let cachedLookups: {
   passives: PassiveLookup;
   ascendancies: AscendancyLookup;
@@ -110,6 +137,8 @@ let cachedLookups: {
   treeAdj: Map<number, number[]>;
   treeNodeAscendancy: Map<number, string>;
   jewelSocketNodeIds: Set<number>;
+  nodeCoords: Map<number, { x: number; y: number }>;
+  keystones: Array<{ id: number; name: string; x: number; y: number }>;
   allClassStartRegions: Array<{
     startNodeId: number;
     splitPersonalityClass: string;
@@ -147,6 +176,11 @@ function getLookups() {
     }
 
     const rawTree = JSON.parse(readFileSync(POB_TREE_JSON_PATH, 'utf8')) as {
+      constants?: {
+        orbitRadii?: number[];
+        orbitAnglesByOrbit?: number[][];
+      };
+      groups?: Array<{ x: number; y: number; isProxy?: boolean } | null> | Record<string, { x: number; y: number; isProxy?: boolean }>;
       classes: Array<{
         name: string;
         integerId?: number;
@@ -155,10 +189,18 @@ function getLookups() {
       nodes?: Record<
         string,
         {
+          name?: string;
           stringId?: string;
           ascendancyName?: string;
           isAscendancyStart?: boolean;
           isJewelSocket?: boolean;
+          isKeystone?: boolean;
+          isBlighted?: boolean;
+          isProxy?: boolean;
+          isOnlyImage?: boolean;
+          group?: number;
+          orbit?: number;
+          orbitIndex?: number;
           classesStart?: string[];
           connections?: Array<{ id: number }>;
         }
@@ -204,6 +246,11 @@ function getLookups() {
     const treeAdjMap = new Map<number, Set<number>>();
     const treeNodeAscendancy = new Map<number, string>();
     const jewelSocketNodeIds = new Set<number>();
+    const nodeCoords = new Map<number, { x: number; y: number }>();
+    const keystones: Array<{ id: number; name: string; x: number; y: number }> = [];
+    const orbitRadii = rawTree.constants?.orbitRadii ?? [];
+    const orbitAnglesByOrbit = rawTree.constants?.orbitAnglesByOrbit ?? [];
+    const isGroupsArray = Array.isArray(rawTree.groups);
     const allClassStartRegions: Array<{
       startNodeId: number;
       splitPersonalityClass: string;
@@ -240,6 +287,26 @@ function getLookups() {
       const id = Number(idStr);
       if (!Number.isFinite(id) || !node || typeof node !== 'object') continue;
       treeNodeIds.add(id);
+      const grp =
+        node.group !== undefined
+          ? isGroupsArray
+            ? (rawTree.groups as Array<{ x: number; y: number; isProxy?: boolean } | null>)[node.group - 1]
+            : (rawTree.groups as Record<string, { x: number; y: number; isProxy?: boolean }> | undefined)?.[
+                String(node.group)
+              ]
+          : undefined;
+      if (grp && !node.isBlighted && !node.isProxy && !grp.isProxy && !node.isOnlyImage) {
+        const orbit = node.orbit ?? 0;
+        const orbitIdx = node.orbitIndex ?? 0;
+        const radius = orbitRadii[orbit] ?? 0;
+        const angle = orbitAnglesByOrbit[orbit]?.[orbitIdx] ?? 0;
+        const x = grp.x + radius * Math.sin(angle);
+        const y = grp.y - radius * Math.cos(angle);
+        nodeCoords.set(id, { x, y });
+        if (node.isKeystone && node.name) {
+          keystones.push({ id, name: node.name, x, y });
+        }
+      }
       if (node.stringId) {
         if (!reversePassives.has(node.stringId)) reversePassives.set(node.stringId, id);
         if (!reversePassivesLower.has(node.stringId.toLowerCase())) {
@@ -289,6 +356,8 @@ function getLookups() {
       treeAdj,
       treeNodeAscendancy,
       jewelSocketNodeIds,
+      nodeCoords,
+      keystones,
       allClassStartRegions,
       classStartNodes,
       ascStartNodes,
@@ -1006,6 +1075,8 @@ export function convertBuildFileToPobXml(
       }
     | undefined;
 
+  const injectedRadiusJewels: InferredRadiusJewel[] = [];
+
   const seedRootSet = new Set(roots);
   const primaryReachable = collectReachable(roots, allNodes);
   const stranded = new Set<number>();
@@ -1065,13 +1136,198 @@ export function convertBuildFileToPobXml(
       }
     }
 
+    // 针对剩余孤岛天赋，按 PoB2 0_5 半径自动反推 From Nothing（无中生有）与 Controlled Metamorphosis（受控变形）
+    const usedSocketIds = new Set<number>(
+      injectedSplitPersonality ? [injectedSplitPersonality.socketNodeId] : []
+    );
+    const getIslandNodes = () => {
+      const reachableNow = collectReachable(roots, allNodes);
+      const set = new Set<number>();
+      for (const id of allNodes) {
+        if (!reachableNow.has(id) && !seedRootSet.has(id)) {
+          set.add(id);
+        }
+      }
+      return set;
+    };
+
+    const getFreeSockets = (reachableSet: Set<number>): number[] => {
+      const list: number[] = [];
+      for (const id of reachableSet) {
+        if (lookups.jewelSocketNodeIds.has(id) && !usedSocketIds.has(id)) {
+          list.push(id);
+        }
+      }
+      for (const id of allNodes) {
+        if (lookups.jewelSocketNodeIds.has(id) && !usedSocketIds.has(id) && !list.includes(id)) {
+          list.push(id);
+        }
+      }
+      return list;
+    };
+
+    const collectIslandReach = (seeds: number[], islandSet: Set<number>): Set<number> => {
+      const reached = new Set<number>();
+      const queue: number[] = [];
+      for (const s of seeds) {
+        if (!islandSet.has(s) || reached.has(s)) continue;
+        reached.add(s);
+        queue.push(s);
+      }
+      while (queue.length > 0) {
+        const cur = queue.shift()!;
+        for (const nb of lookups.treeAdj.get(cur) ?? []) {
+          if (reached.has(nb) || !islandSet.has(nb)) continue;
+          reached.add(nb);
+          queue.push(nb);
+        }
+      }
+      return reached;
+    };
+
+    let islandNodes = getIslandNodes();
+    if (islandNodes.size > 0) {
+      let hasFromNothing = false;
+      let hasMetamorphosis = false;
+
+      // 至多补插 1 颗 From Nothing 与 1 颗 Controlled Metamorphosis（二者均为 Limited to: 1）
+      for (let round = 0; round < 2 && islandNodes.size > 0; round++) {
+        const reachableNow = collectReachable(roots, allNodes);
+        const freeSockets = getFreeSockets(reachableNow);
+        if (freeSockets.length === 0) break;
+
+        let bestFromNothing:
+          | {
+              keystoneName: string;
+              seedNodeIds: number[];
+              coveredNodeIds: Set<number>;
+              score: number;
+            }
+          | undefined;
+        if (!hasFromNothing) {
+          for (const ks of lookups.keystones) {
+            const seeds: number[] = [];
+            for (const nid of islandNodes) {
+              if (nid === ks.id || lookups.jewelSocketNodeIds.has(nid)) continue;
+              if (lookups.treeNodeAscendancy.has(nid)) continue;
+              const coord = lookups.nodeCoords.get(nid);
+              if (!coord) continue;
+              const dx = coord.x - ks.x;
+              const dy = coord.y - ks.y;
+              if (dx * dx + dy * dy <= FROM_NOTHING_OUTER_SQ) {
+                seeds.push(nid);
+              }
+            }
+            if (seeds.length === 0) continue;
+            const covered = collectIslandReach(seeds, islandNodes);
+            const score = covered.size * 100 + seeds.length;
+            if (!bestFromNothing || score > bestFromNothing.score) {
+              bestFromNothing = {
+                keystoneName: ks.name,
+                seedNodeIds: seeds,
+                coveredNodeIds: covered,
+                score
+              };
+            }
+          }
+        }
+
+        let bestMeta:
+          | {
+              socketNodeId: number;
+              ringLabel: string;
+              seedNodeIds: number[];
+              coveredNodeIds: Set<number>;
+              score: number;
+            }
+          | undefined;
+        if (!hasMetamorphosis) {
+          for (const sockId of freeSockets) {
+            const sockCoord = lookups.nodeCoords.get(sockId);
+            if (!sockCoord) continue;
+            for (const ring of METAMORPHOSIS_RINGS) {
+              const seeds: number[] = [];
+              for (const nid of islandNodes) {
+                if (nid === sockId || lookups.jewelSocketNodeIds.has(nid)) continue;
+                if (lookups.treeNodeAscendancy.has(nid)) continue;
+                const coord = lookups.nodeCoords.get(nid);
+                if (!coord) continue;
+                const dx = coord.x - sockCoord.x;
+                const dy = coord.y - sockCoord.y;
+                const d2 = dx * dx + dy * dy;
+                if (d2 >= ring.innerSq && d2 <= ring.outerSq) {
+                  seeds.push(nid);
+                }
+              }
+              if (seeds.length === 0) continue;
+              const covered = collectIslandReach(seeds, islandNodes);
+              const score = covered.size * 100 + seeds.length;
+              if (!bestMeta || score > bestMeta.score) {
+                bestMeta = {
+                  socketNodeId: sockId,
+                  ringLabel: ring.label,
+                  seedNodeIds: seeds,
+                  coveredNodeIds: covered,
+                  score
+                };
+              }
+            }
+          }
+        }
+
+        const fnCov = bestFromNothing?.coveredNodeIds.size ?? 0;
+        const metaCov = bestMeta?.coveredNodeIds.size ?? 0;
+        if (fnCov === 0 && metaCov === 0) break;
+
+        // 优先选择覆盖孤岛节点数量更多的珠宝；同等覆盖下优先无负抗性的 From Nothing
+        if (fnCov >= metaCov && bestFromNothing) {
+          const targetSock = freeSockets[0];
+          usedSocketIds.add(targetSock);
+          hasFromNothing = true;
+          for (const sid of bestFromNothing.seedNodeIds) {
+            roots.push(sid);
+            seedRootSet.add(sid);
+          }
+          injectedRadiusJewels.push({
+            kind: 'from_nothing',
+            socketNodeId: targetSock,
+            keystoneName: bestFromNothing.keystoneName,
+            seedNodeIds: bestFromNothing.seedNodeIds,
+            coveredNodeIds: bestFromNothing.coveredNodeIds
+          });
+          warnings.push(
+            `检测到 ${bestFromNothing.coveredNodeIds.size} 个孤岛天赋落在核心天赋「${bestFromNothing.keystoneName}」半径内，已在珠宝孔 #${targetSock} 自动补插 From Nothing（无中生有）以保留完整天赋树`
+          );
+        } else if (bestMeta) {
+          usedSocketIds.add(bestMeta.socketNodeId);
+          hasMetamorphosis = true;
+          for (const sid of bestMeta.seedNodeIds) {
+            roots.push(sid);
+            seedRootSet.add(sid);
+          }
+          injectedRadiusJewels.push({
+            kind: 'controlled_metamorphosis',
+            socketNodeId: bestMeta.socketNodeId,
+            ringLabel: bestMeta.ringLabel,
+            seedNodeIds: bestMeta.seedNodeIds,
+            coveredNodeIds: bestMeta.coveredNodeIds
+          });
+          warnings.push(
+            `检测到 ${bestMeta.coveredNodeIds.size} 个孤岛天赋落在珠宝孔 #${bestMeta.socketNodeId} 的「${bestMeta.ringLabel}」环内，已自动补插 Controlled Metamorphosis（受控变形）以保留完整天赋树`
+          );
+        }
+
+        islandNodes = getIslandNodes();
+      }
+    }
+
     const totalReachable = collectReachable(roots, allNodes);
     const remainingIslands = [...allNodes].filter(
       (id) => !totalReachable.has(id) && !seedRootSet.has(id)
     ).length;
     if (remainingIslands > 0) {
       warnings.push(
-        `另有 ${remainingIslands} 个未连向起点的孤岛天赋（可能依赖 無中生有 From Nothing 或 受控變形 Controlled Metamorphosis 等半径珠宝；.build 文件不包含已镶嵌珠宝，需手动在珠宝槽补插）`
+        `另有 ${remainingIslands} 个未连向起点的孤岛天赋（超出已知半径珠宝覆盖范围或缺少可用已点珠宝孔，建议检查并手动补插对应珠宝）`
       );
     }
   }
@@ -1342,6 +1598,34 @@ export function convertBuildFileToPobXml(
     itemXmlParts.push(`    <Item id="${jewelId}">\n${escapeXmlText(splitRaw)}\n    </Item>`);
     socketXmlParts.push(
       `        <Socket nodeId="${injectedSplitPersonality.socketNodeId}" itemId="${jewelId}"/>`
+    );
+  }
+  for (const rj of injectedRadiusJewels) {
+    const jewelId = itemIdCounter++;
+    const rawLines =
+      rj.kind === 'from_nothing'
+        ? [
+            'Rarity: UNIQUE',
+            'From Nothing',
+            'Diamond',
+            'Limited to: 1',
+            'Radius: Small',
+            `Passives in radius of ${rj.keystoneName} can be Allocated without being connected to your tree`,
+            'Corrupted'
+          ]
+        : [
+            'Rarity: UNIQUE',
+            'Controlled Metamorphosis',
+            'Diamond',
+            'Limited to: 1',
+            'Radius: Variable',
+            `Only affects Passives in ${rj.ringLabel}`,
+            'Passives in Radius can be Allocated without being connected to your tree',
+            '-10% to all Elemental Resistances'
+          ];
+    itemXmlParts.push(`    <Item id="${jewelId}">\n${escapeXmlText(rawLines.join('\n'))}\n    </Item>`);
+    socketXmlParts.push(
+      `        <Socket nodeId="${rj.socketNodeId}" itemId="${jewelId}"/>`
     );
   }
 

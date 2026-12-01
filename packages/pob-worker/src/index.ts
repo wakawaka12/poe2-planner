@@ -36,6 +36,9 @@ export interface GemCatalogEntry {
   variantId?: string;
   grantedEffectId?: string;
   isSupport?: boolean;
+  tier?: number;
+  gemFamily?: string;
+  naturalMaxLevel?: number;
 }
 
 interface PendingRequest {
