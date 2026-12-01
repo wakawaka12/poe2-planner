@@ -676,12 +676,17 @@ export const CN_TW_ALIAS_MAP: Record<string, string[]> = {
 };
 
 export interface ItemBaseMeta {
+  id?: string;
   name: string;
   nameZhTw: string;
   type: string;
   subType?: string;
   socketLimit: number;
   tags: string[];
+  spellElementRestriction?: 'fire' | 'cold' | 'lightning' | 'chaos' | 'physical';
+  isRuneforged?: boolean;
+  maxPrefixes?: number;
+  maxSuffixes?: number;
   implicit?: string;
   implicitZhTw?: string;
   req?: {

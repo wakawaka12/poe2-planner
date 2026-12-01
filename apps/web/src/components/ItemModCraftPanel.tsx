@@ -1,5 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ArrowLeftRight, Check, Lock, Plus, Search, Sparkles, Trash2 } from 'lucide-react';
+import {
+  ArrowLeftRight,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Lock,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2
+} from 'lucide-react';
 import type {
   CraftModFamily,
   CraftModTier,
@@ -8,12 +18,119 @@ import type {
   ItemModPoolResponse
 } from '@poe2-planner/shared';
 import { fetchItemModPool } from '../api';
+import { toProxiedIconUrl } from '../utils/equipment';
 import {
   expandCnQueryToTerms,
   formatTerm,
   matchesExpandedTerms,
   type TermScriptMode
 } from '../utils/search';
+
+const BASE_TYPE_LABELS_ZH: Record<string, string> = {
+  Wand: '法杖',
+  Staff: '長杖',
+  Sceptre: '權杖',
+  Bow: '弓',
+  Crossbow: '十字弓',
+  Spear: '長矛',
+  Talisman: '魔符',
+  'One Hand Mace': '單手錘',
+  'Two Hand Mace': '雙手錘',
+  'One Hand Sword': '單手劍',
+  'Two Hand Sword': '雙手劍',
+  'One Hand Axe': '單手斧',
+  'Two Hand Axe': '雙手斧',
+  Claw: '爪',
+  Dagger: '匕首',
+  Flail: '連枷',
+  Focus: '法器',
+  Shield: '盾牌',
+  Quiver: '箭袋',
+  'Body Armour': '胸甲',
+  Helmet: '頭部',
+  Gloves: '手套',
+  Boots: '鞋子',
+  Ring: '戒指',
+  Amulet: '項鍊',
+  Belt: '腰帶',
+  Flask: '藥劑',
+  Charm: '護符'
+};
+
+const ARMOUR_SUBTYPE_LABELS_ZH: Record<string, string> = {
+  Armour: '純護甲',
+  Evasion: '純閃避',
+  'Energy Shield': '純能量護盾',
+  'Armour/Evasion': '護甲/閃避',
+  'Armour/Energy Shield': '護甲/護盾',
+  'Evasion/Energy Shield': '閃避/護盾',
+  'Armour/Evasion/Energy Shield': '全能護甲'
+};
+
+const ELEMENT_RESTRICTION_META: Record<
+  NonNullable<ItemBaseMeta['spellElementRestriction']>,
+  { label: string; cls: string }
+> = {
+  fire: { label: '僅限火焰法術詞綴', cls: 'border-[#7C2D12] bg-[#24130C] text-[#FB923C]' },
+  cold: { label: '僅限冰冷法術詞綴', cls: 'border-[#164E63] bg-[#0B1E26] text-[#38BDF8]' },
+  lightning: { label: '僅限閃電法術詞綴', cls: 'border-[#713F12] bg-[#231B0A] text-[#FACC15]' },
+  chaos: { label: '僅限混沌法術詞綴', cls: 'border-[#581C87] bg-[#1E1029] text-[#C084FC]' },
+  physical: { label: '僅限物理法術詞綴', cls: 'border-[#3F3F46] bg-[#18181B] text-[#D4D4D8]' }
+};
+
+function getBaseKey(b: ItemBaseMeta): string {
+  return b.id ?? b.name;
+}
+
+function getBaseTypeLabel(type: string, termMode: TermScriptMode): string {
+  const zh = BASE_TYPE_LABELS_ZH[type] ?? type;
+  return formatTerm(zh, termMode);
+}
+
+function getSubTypeLabel(subType: string | undefined, termMode: TermScriptMode): string {
+  if (!subType) return '';
+  const zh = ARMOUR_SUBTYPE_LABELS_ZH[subType] ?? subType;
+  return formatTerm(zh, termMode);
+}
+
+function formatBaseStatsLine(b: ItemBaseMeta, termMode: TermScriptMode): string {
+  const parts: string[] = [];
+  if (b.armourSummary) {
+    const a = b.armourSummary;
+    if (a.armour) parts.push(`${formatTerm('護甲', termMode)} ${a.armour}`);
+    if (a.evasion) parts.push(`${formatTerm('閃避', termMode)} ${a.evasion}`);
+    if (a.energyShield) parts.push(`${formatTerm('能量護盾', termMode)} ${a.energyShield}`);
+    if (a.ward) parts.push(`${formatTerm('結界', termMode)} ${a.ward}`);
+    if (a.blockChance) parts.push(`${formatTerm('格擋', termMode)} ${a.blockChance}%`);
+  }
+  if (b.weaponSummary) {
+    const w = b.weaponSummary;
+    if (w.physicalMin || w.physicalMax) {
+      parts.push(`${formatTerm('物傷', termMode)} ${w.physicalMin ?? 0}-${w.physicalMax ?? 0}`);
+    }
+    if (w.critChance) parts.push(`${formatTerm('暴擊', termMode)} ${w.critChance}%`);
+    if (w.attackRate) parts.push(`${formatTerm('攻速', termMode)} ${w.attackRate}`);
+  }
+  return parts.join(' · ');
+}
+
+function getPrimaryDefenseScore(b: ItemBaseMeta): number {
+  if (b.armourSummary) {
+    return (
+      (b.armourSummary.energyShield ?? 0) * 3 +
+      (b.armourSummary.armour ?? 0) +
+      (b.armourSummary.evasion ?? 0) +
+      (b.armourSummary.ward ?? 0) * 2
+    );
+  }
+  if (b.weaponSummary) {
+    return (
+      (((b.weaponSummary.physicalMin ?? 0) + (b.weaponSummary.physicalMax ?? 0)) / 2) *
+      (b.weaponSummary.attackRate ?? 1)
+    );
+  }
+  return b.req?.level ?? 0;
+}
 
 interface SelectedCraftMod {
   familyId: string;
@@ -212,7 +329,12 @@ export function ItemModCraftPanel({
   }, [itemBases, selectedSlot]);
 
   const [baseQuery, setBaseQuery] = useState('');
-  const [selectedBaseName, setSelectedBaseName] = useState<string>('');
+  const [basePickerOpen, setBasePickerOpen] = useState(false);
+  const [selectedBaseType, setSelectedBaseType] = useState<string>('all');
+  const [selectedSubType, setSelectedSubType] = useState<string>('all');
+  const [runeforgedMode, setRuneforgedMode] = useState<'all' | 'hide' | 'only'>('all');
+  const [baseSortBy, setBaseSortBy] = useState<'level' | 'stat'>('level');
+  const [selectedBaseKey, setSelectedBaseKey] = useState<string>('');
   const [itemLevel, setItemLevel] = useState<number>(82);
   const [quality, setQuality] = useState<number>(20);
 
@@ -227,26 +349,36 @@ export function ItemModCraftPanel({
   const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
 
-  // 槽位变更时优先匹配当前槽位穿戴装备的基底，否则默认选取最高阶常规基底
+  // 槽位变更时重置过滤器并优先匹配当前槽位穿戴装备的基底
   useEffect(() => {
+    setBasePickerOpen(false);
+    setSelectedBaseType('all');
+    setSelectedSubType('all');
+    setRuneforgedMode('all');
+    setBaseQuery('');
+
     if (slotBases.length === 0) {
-      setSelectedBaseName('');
+      setSelectedBaseKey('');
       return;
     }
-    const equippedBase = activeSlotState?.id && activeSlotState.id > 0
-      ? slotBases.find((b) => b.name.toLowerCase() === (activeSlotState.baseName || '').toLowerCase())
-      : undefined;
-    const stillValid = slotBases.find((b) => b.name === selectedBaseName);
+    const equippedBase =
+      activeSlotState?.id && activeSlotState.id > 0
+        ? slotBases.find(
+            (b) => b.name.toLowerCase() === (activeSlotState.baseName || '').toLowerCase()
+          )
+        : undefined;
+    const stillValid = slotBases.find((b) => getBaseKey(b) === selectedBaseKey);
     if (equippedBase) {
-      setSelectedBaseName(equippedBase.name);
+      setSelectedBaseKey(getBaseKey(equippedBase));
     } else if (!stillValid) {
-      setSelectedBaseName(slotBases[0].name);
+      const preferredDefault = slotBases.find((b) => !b.isRuneforged) ?? slotBases[0];
+      setSelectedBaseKey(getBaseKey(preferredDefault));
     }
   }, [selectedSlot, slotBases, activeSlotState?.baseName, activeSlotState?.id]);
 
-  // 切换基底时加载真实合法词缀池，并严格剔除不再合法的已选词条
+  // 切换基底时加载真实合法词缀池，并严格剔除不再合法或超出前后缀上限的已选词条
   useEffect(() => {
-    if (!selectedBaseName) {
+    if (!selectedBaseKey) {
       setModPool(null);
       return;
     }
@@ -254,18 +386,30 @@ export function ItemModCraftPanel({
     setPoolError('');
     setPruneNotice('');
 
-    const cached = poolCacheRef.current.get(selectedBaseName);
+    const cached = poolCacheRef.current.get(selectedBaseKey);
     const applyPool = (res: ItemModPoolResponse) => {
       if (!active) return;
       setModPool(res);
+      const maxP = res.base.maxPrefixes ?? 3;
+      const maxS = res.base.maxSuffixes ?? 3;
       const famMap = new Map(res.families.map((f) => [f.familyId, f]));
       setSelectedMods((prev) => {
         if (prev.length === 0) return prev;
         const kept: SelectedCraftMod[] = [];
+        let pUsed = 0;
+        let sUsed = 0;
         let removedCount = 0;
         for (const item of prev) {
           const nextFam = famMap.get(item.familyId);
           if (!nextFam) {
+            removedCount += 1;
+            continue;
+          }
+          if (nextFam.affixType === 'Prefix' && pUsed >= maxP) {
+            removedCount += 1;
+            continue;
+          }
+          if (nextFam.affixType === 'Suffix' && sUsed >= maxS) {
             removedCount += 1;
             continue;
           }
@@ -277,6 +421,8 @@ export function ItemModCraftPanel({
             removedCount += 1;
             continue;
           }
+          if (nextFam.affixType === 'Prefix') pUsed += 1;
+          if (nextFam.affixType === 'Suffix') sUsed += 1;
           kept.push({
             familyId: nextFam.familyId,
             family: nextFam,
@@ -289,7 +435,7 @@ export function ItemModCraftPanel({
         }
         if (removedCount > 0) {
           setPruneNotice(
-            `已切换至「${formatTerm(res.base.nameZhTw, termMode) || res.base.name}」，自动移除 ${removedCount} 条不适用于该基底的词条`
+            `已切换至「${formatTerm(res.base.nameZhTw, termMode) || res.base.name}」，自动移除 ${removedCount} 条不适用于该基底或超出词缀上限的词条`
           );
         }
         return kept;
@@ -304,9 +450,9 @@ export function ItemModCraftPanel({
     }
 
     setPoolLoading(true);
-    void fetchItemModPool(selectedBaseName)
+    void fetchItemModPool(selectedBaseKey)
       .then((res) => {
-        poolCacheRef.current.set(selectedBaseName, res);
+        poolCacheRef.current.set(selectedBaseKey, res);
         applyPool(res);
       })
       .catch((err: Error) => {
@@ -319,24 +465,65 @@ export function ItemModCraftPanel({
     return () => {
       active = false;
     };
-  }, [selectedBaseName]);
+  }, [selectedBaseKey]);
+
+  const baseTypeOptions = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const b of slotBases) {
+      counts.set(b.type, (counts.get(b.type) ?? 0) + 1);
+    }
+    return Array.from(counts.entries())
+      .map(([type, count]) => ({ type, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [slotBases]);
+
+  const subTypeOptions = useMemo(() => {
+    const pool =
+      selectedBaseType === 'all'
+        ? slotBases
+        : slotBases.filter((b) => b.type === selectedBaseType);
+    const counts = new Map<string, number>();
+    for (const b of pool) {
+      if (b.subType) counts.set(b.subType, (counts.get(b.subType) ?? 0) + 1);
+    }
+    return Array.from(counts.entries()).map(([subType, count]) => ({ subType, count }));
+  }, [slotBases, selectedBaseType]);
+
+  const hasAnyRuneforged = useMemo(
+    () => slotBases.some((b) => b.isRuneforged),
+    [slotBases]
+  );
 
   const filteredBases = useMemo(() => {
     const terms = expandCnQueryToTerms(baseQuery);
-    if (terms.length === 0) return slotBases;
-    return slotBases.filter((b) =>
-      matchesExpandedTerms(
-        `${b.nameZhTw} ${b.name} ${b.subType ?? ''} ${b.implicitZhTw ?? ''} ${b.implicit ?? ''}`,
-        terms
-      )
-    );
-  }, [slotBases, baseQuery]);
+    const list = slotBases.filter((b) => {
+      if (selectedBaseType !== 'all' && b.type !== selectedBaseType) return false;
+      if (selectedSubType !== 'all' && b.subType !== selectedSubType) return false;
+      if (runeforgedMode === 'hide' && b.isRuneforged) return false;
+      if (runeforgedMode === 'only' && !b.isRuneforged) return false;
+      if (terms.length > 0) {
+        const hay = `${b.nameZhTw} ${b.name} ${getBaseTypeLabel(b.type, 'zh-TW')} ${getSubTypeLabel(b.subType, 'zh-TW')} ${b.implicitZhTw ?? ''} ${b.implicit ?? ''}`;
+        if (!matchesExpandedTerms(hay, terms)) return false;
+      }
+      return true;
+    });
+    if (baseSortBy === 'stat') {
+      return [...list].sort(
+        (a, b) =>
+          getPrimaryDefenseScore(b) - getPrimaryDefenseScore(a) ||
+          (b.req?.level ?? 0) - (a.req?.level ?? 0)
+      );
+    }
+    return list;
+  }, [slotBases, selectedBaseType, selectedSubType, runeforgedMode, baseQuery, baseSortBy]);
 
   const currentBase = useMemo(
-    () => slotBases.find((b) => b.name === selectedBaseName) ?? modPool?.base ?? null,
-    [slotBases, selectedBaseName, modPool]
+    () => slotBases.find((b) => getBaseKey(b) === selectedBaseKey) ?? modPool?.base ?? null,
+    [slotBases, selectedBaseKey, modPool]
   );
 
+  const maxPrefixes = currentBase?.maxPrefixes ?? 3;
+  const maxSuffixes = currentBase?.maxSuffixes ?? 3;
   const prefixCount = selectedMods.filter((m) => m.family.affixType === 'Prefix').length;
   const suffixCount = selectedMods.filter((m) => m.family.affixType === 'Suffix').length;
   const corruptedCount = selectedMods.filter((m) => m.family.affixType === 'Corrupted').length;
@@ -389,8 +576,8 @@ export function ItemModCraftPanel({
     const validTiers = family.tiers.filter((t) => t.level <= itemLevel);
     const tier = validTiers[0];
     if (!tier) return;
-    if (family.affixType === 'Prefix' && prefixCount >= 3) return;
-    if (family.affixType === 'Suffix' && suffixCount >= 3) return;
+    if (family.affixType === 'Prefix' && prefixCount >= maxPrefixes) return;
+    if (family.affixType === 'Suffix' && suffixCount >= maxSuffixes) return;
     if (family.affixType === 'Corrupted' && corruptedCount >= 1) return;
     if (usedGroups.has(family.group)) return;
 
@@ -451,12 +638,12 @@ export function ItemModCraftPanel({
 
   return (
     <div className="space-y-3 text-xs">
-      {/* 1. 基底与物等设置卡 */}
+      {/* 1. 基底与物等设置卡（分层可视化选择器） */}
       <div className="border border-[#252922] bg-[#111310] p-2.5 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold text-[#FFB800] flex items-center gap-1">
             <Sparkles className="w-3.5 h-3.5" />
-            装备基底（仅「{selectedSlotLabel}」可用，共 {slotBases.length} 种）
+            装备基底（{slotBases.length} 件可选）
           </span>
           <div className="flex items-center gap-2 text-[11px] text-[#8E9587]">
             <label className="flex items-center gap-1">
@@ -488,47 +675,304 @@ export function ItemModCraftPanel({
           </div>
         </div>
 
-        <div className="flex items-center gap-1.5">
-          <div className="flex items-center gap-1.5 bg-[#0B0C0A] border border-[#252922] px-2 py-1 flex-1 min-w-0">
-            <Search className="w-3 h-3 text-[#8E9587] shrink-0" />
-            <input
-              type="text"
-              value={baseQuery}
-              onChange={(e) => setBaseQuery(e.target.value)}
-              placeholder="筛选底材（简/繁/英文）..."
-              className="w-full bg-transparent text-[11px] text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none"
-            />
-          </div>
-          <select
-            value={selectedBaseName}
-            onChange={(e) => setSelectedBaseName(e.target.value)}
-            className="flex-[1.5] min-w-0 bg-[#0B0C0A] border border-[#252922] px-2 py-1 text-[11px] text-[#E6E8E3] focus:outline-none focus:border-[#FFB800]"
-          >
-            {filteredBases.map((b) => (
-              <option key={b.name} value={b.name}>
-                {formatTerm(b.nameZhTw, termMode) || b.name} ({b.name})
-                {b.req?.level ? ` · Lv${b.req.level}` : ''}
-              </option>
-            ))}
-          </select>
-        </div>
-
+        {/* 当前选中基底摘要卡 */}
         {currentBase && (
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[10px] text-[#8E9587] pt-0.5">
-            <span className="px-1.5 py-0.5 bg-[#171A15] border border-[#252922] text-[#E6E8E3]">
-              {currentBase.type}
-              {currentBase.subType ? ` · ${currentBase.subType}` : ''}
-            </span>
-            {currentBase.implicit && (
-              <span className="text-[#93C5FD]">
-                固有基底：{formatTerm(currentBase.implicitZhTw || currentBase.implicit, termMode)}
-              </span>
+          <div className="border border-[#2D3329] bg-[#0B0C0A] p-2 space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-start gap-2 min-w-0 flex-1">
+                {toProxiedIconUrl(currentBase.icon) && (
+                  <img
+                    src={toProxiedIconUrl(currentBase.icon)}
+                    alt=""
+                    className="w-9 h-9 object-contain bg-[#141713] border border-[#252922] p-0.5 shrink-0"
+                  />
+                )}
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="text-xs font-semibold text-[#E6E8E3]">
+                      {formatTerm(currentBase.nameZhTw, termMode) || currentBase.name}
+                    </span>
+                    <span className="text-[10px] text-[#7D8577]">{currentBase.name}</span>
+                    {currentBase.req?.level && (
+                      <span className="text-[10px] text-[#8E9587]">
+                        · Lv{currentBase.req.level}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1 flex-wrap text-[10px]">
+                    <span className="px-1.5 py-0.5 bg-[#171A15] border border-[#252922] text-[#E6E8E3]">
+                      {getBaseTypeLabel(currentBase.type, termMode)}
+                      {currentBase.subType
+                        ? ` · ${getSubTypeLabel(currentBase.subType, termMode)}`
+                        : ''}
+                    </span>
+                    {currentBase.isRuneforged && (
+                      <span className="px-1.5 py-0.5 border border-[#1E4A52] bg-[#0E1E22] text-[#00E5FF]">
+                        {formatTerm('符鍛（含結界）', termMode)}
+                      </span>
+                    )}
+                    {currentBase.spellElementRestriction ? (
+                      <span
+                        className={`px-1.5 py-0.5 border ${
+                          ELEMENT_RESTRICTION_META[currentBase.spellElementRestriction].cls
+                        }`}
+                      >
+                        {formatTerm(
+                          ELEMENT_RESTRICTION_META[currentBase.spellElementRestriction].label,
+                          termMode
+                        )}
+                      </span>
+                    ) : (
+                      (currentBase.type === 'Wand' || currentBase.type === 'Staff') && (
+                        <span className="px-1.5 py-0.5 border border-[#254231] bg-[#0F1E16] text-[#00E676]">
+                          全系法术词缀通用
+                        </span>
+                      )
+                    )}
+                  </div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBasePickerOpen((v) => !v)}
+                className={`px-2 py-1 text-[11px] border shrink-0 flex items-center gap-1 cursor-pointer ${
+                  basePickerOpen
+                    ? 'border-[#FFB800] bg-[#1F1A0E] text-[#FFB800]'
+                    : 'border-[#363C31] bg-[#171A15] text-[#FFB800] hover:border-[#FFB800]'
+                }`}
+              >
+                <span>{basePickerOpen ? '收起' : '更换基底'}</span>
+                {basePickerOpen ? (
+                  <ChevronUp className="w-3 h-3" />
+                ) : (
+                  <ChevronDown className="w-3 h-3" />
+                )}
+              </button>
+            </div>
+
+            {formatBaseStatsLine(currentBase, termMode) && (
+              <div className="text-[10px] text-[#A8B0A0]">
+                {formatBaseStatsLine(currentBase, termMode)}
+              </div>
             )}
-            {modPool && (
-              <span className="ml-auto text-[#00E676]">
-                已锁定合法词缀池：{modPool.families.length} 族
-              </span>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5 border-t border-[#171A15] text-[10px]">
+              {currentBase.implicit ? (
+                <span className="text-[#93C5FD]">
+                  固有基底：{formatTerm(currentBase.implicitZhTw || currentBase.implicit, termMode)}
+                </span>
+              ) : (
+                <span className="text-[#5A6055]">无固有基底词缀</span>
+              )}
+              {modPool && (
+                <span className="text-[#00E676] ml-auto">
+                  合法词缀：{modPool.families.length} 族
+                </span>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* 可展开的分层可视化基底挑选面板 */}
+        {basePickerOpen && (
+          <div className="border border-[#363C31] bg-[#0B0C0A] p-2 space-y-2">
+            {/* 第一层：大类与防御子类型过滤胶囊 */}
+            {baseTypeOptions.length > 1 && (
+              <div className="flex flex-wrap gap-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedBaseType('all');
+                    setSelectedSubType('all');
+                  }}
+                  className={`px-1.5 py-0.5 text-[10px] border cursor-pointer ${
+                    selectedBaseType === 'all'
+                      ? 'border-[#FFB800] bg-[#1F1A0E] text-[#FFB800] font-medium'
+                      : 'border-[#252922] bg-[#141713] text-[#8E9587] hover:text-[#E6E8E3]'
+                  }`}
+                >
+                  全部大类 ({slotBases.length})
+                </button>
+                {baseTypeOptions.map((opt) => (
+                  <button
+                    key={opt.type}
+                    type="button"
+                    onClick={() => {
+                      setSelectedBaseType(opt.type);
+                      setSelectedSubType('all');
+                    }}
+                    className={`px-1.5 py-0.5 text-[10px] border cursor-pointer ${
+                      selectedBaseType === opt.type
+                        ? 'border-[#FFB800] bg-[#1F1A0E] text-[#FFB800] font-medium'
+                        : 'border-[#252922] bg-[#141713] text-[#8E9587] hover:text-[#E6E8E3]'
+                    }`}
+                  >
+                    {getBaseTypeLabel(opt.type, termMode)} ({opt.count})
+                  </button>
+                ))}
+              </div>
             )}
+
+            {(subTypeOptions.length > 1 || hasAnyRuneforged) && (
+              <div className="flex flex-wrap items-center gap-1">
+                {subTypeOptions.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSubType('all')}
+                      className={`px-1.5 py-0.5 text-[10px] border cursor-pointer ${
+                        selectedSubType === 'all'
+                          ? 'border-[#00E676] bg-[#0F1E16] text-[#00E676]'
+                          : 'border-[#1E221B] bg-[#111310] text-[#7D8577] hover:text-[#E6E8E3]'
+                      }`}
+                    >
+                      全防具类型
+                    </button>
+                    {subTypeOptions.map((opt) => (
+                      <button
+                        key={opt.subType}
+                        type="button"
+                        onClick={() => setSelectedSubType(opt.subType)}
+                        className={`px-1.5 py-0.5 text-[10px] border cursor-pointer ${
+                          selectedSubType === opt.subType
+                            ? 'border-[#00E676] bg-[#0F1E16] text-[#00E676]'
+                            : 'border-[#1E221B] bg-[#111310] text-[#7D8577] hover:text-[#E6E8E3]'
+                        }`}
+                      >
+                        {getSubTypeLabel(opt.subType, termMode)} ({opt.count})
+                      </button>
+                    ))}
+                  </>
+                )}
+                {hasAnyRuneforged && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRuneforgedMode((m) =>
+                        m === 'all' ? 'hide' : m === 'hide' ? 'only' : 'all'
+                      )
+                    }
+                    className={`ml-auto px-1.5 py-0.5 text-[10px] border cursor-pointer ${
+                      runeforgedMode === 'all'
+                        ? 'border-[#252922] bg-[#111310] text-[#8E9587]'
+                        : 'border-[#00E5FF]/60 bg-[#0E1E22] text-[#00E5FF]'
+                    }`}
+                  >
+                    {runeforgedMode === 'all'
+                      ? '符锻基底：包含'
+                      : runeforgedMode === 'hide'
+                        ? '符锻基底：已隐藏'
+                        : '仅看符锻基底'}
+                  </button>
+                )}
+              </div>
+            )}
+
+            {/* 第二层：关键词搜索与排序 */}
+            <div className="flex items-center gap-1.5">
+              <div className="flex items-center gap-1.5 bg-[#111310] border border-[#252922] px-2 py-1 flex-1 min-w-0">
+                <Search className="w-3 h-3 text-[#8E9587] shrink-0" />
+                <input
+                  type="text"
+                  value={baseQuery}
+                  onChange={(e) => setBaseQuery(e.target.value)}
+                  placeholder="搜底材名 / 防御类型 / 固有词缀（如 火抗 / 魔力吸取）..."
+                  className="w-full bg-transparent text-[11px] text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none"
+                />
+              </div>
+              <button
+                type="button"
+                onClick={() => setBaseSortBy((s) => (s === 'level' ? 'stat' : 'level'))}
+                className="px-2 py-1 text-[10px] border border-[#252922] bg-[#141713] text-[#8E9587] hover:text-[#FFB800] cursor-pointer shrink-0"
+              >
+                {baseSortBy === 'level' ? '按等级 ↓' : '按主属性 ↓'}
+              </button>
+            </div>
+
+            {/* 第三层：可视化基底卡片列表 */}
+            <div className="max-h-[250px] overflow-y-auto divide-y divide-[#171A15] border border-[#22271E]">
+              {filteredBases.length === 0 ? (
+                <div className="p-3 text-center text-[11px] text-[#5A6055]">
+                  没有匹配的基底，请放宽上方筛选条件。
+                </div>
+              ) : (
+                filteredBases.map((b) => {
+                  const key = getBaseKey(b);
+                  const isActive = key === selectedBaseKey;
+                  const statsText = formatBaseStatsLine(b, termMode);
+                  return (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => {
+                        setSelectedBaseKey(key);
+                        setBasePickerOpen(false);
+                      }}
+                      className={`w-full text-left px-2 py-1.5 flex items-start gap-2 cursor-pointer transition-colors ${
+                        isActive
+                          ? 'bg-[#1D190E] border-l-2 border-l-[#FFB800]'
+                          : 'hover:bg-[#141713]'
+                      }`}
+                    >
+                      {toProxiedIconUrl(b.icon) && (
+                        <img
+                          src={toProxiedIconUrl(b.icon)}
+                          alt=""
+                          loading="lazy"
+                          className="w-8 h-8 object-contain bg-[#111310] border border-[#22271E] p-0.5 shrink-0 mt-0.5"
+                        />
+                      )}
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex items-center gap-1.5 min-w-0 flex-wrap">
+                            <span
+                              className={`text-[11px] font-medium ${
+                                isActive ? 'text-[#FFB800]' : 'text-[#E6E8E3]'
+                              }`}
+                            >
+                              {formatTerm(b.nameZhTw, termMode) || b.name}
+                            </span>
+                            <span className="text-[10px] text-[#5A6055]">{b.name}</span>
+                          </div>
+                          <span className="text-[10px] text-[#8E9587] shrink-0">
+                            {b.req?.level ? `Lv${b.req.level}` : 'Lv1'}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 flex-wrap text-[9px]">
+                          <span className="px-1 py-0.2 bg-[#171A15] border border-[#252922] text-[#9DA596]">
+                            {getBaseTypeLabel(b.type, termMode)}
+                            {b.subType ? ` · ${getSubTypeLabel(b.subType, termMode)}` : ''}
+                          </span>
+                          {b.isRuneforged && (
+                            <span className="px-1 border border-[#1E4A52] bg-[#0E1E22] text-[#00E5FF]">
+                              符锻
+                            </span>
+                          )}
+                          {b.spellElementRestriction && (
+                            <span
+                              className={`px-1 border ${
+                                ELEMENT_RESTRICTION_META[b.spellElementRestriction].cls
+                              }`}
+                            >
+                              {formatTerm(
+                                ELEMENT_RESTRICTION_META[b.spellElementRestriction].label,
+                                termMode
+                              )}
+                            </span>
+                          )}
+                          {statsText && <span className="text-[#A8B0A0]">{statsText}</span>}
+                        </div>
+                        {b.implicit && (
+                          <div className="text-[10px] text-[#93C5FD] truncate">
+                            基底：{formatTerm(b.implicitZhTw || b.implicit, termMode)}
+                          </div>
+                        )}
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
           </div>
         )}
 
@@ -551,21 +995,21 @@ export function ItemModCraftPanel({
             <span className="font-semibold text-[#E6E8E3]">已选词条</span>
             <span
               className={`px-1.5 py-0.5 border text-[10px] ${
-                prefixCount >= 3
+                prefixCount >= maxPrefixes
                   ? 'border-[#FFB800] text-[#FFB800] bg-[#1F1A0E]'
                   : 'border-[#252922] text-[#8E9587] bg-[#171A15]'
               }`}
             >
-              前缀 {prefixCount}/3
+              前缀 {prefixCount}/{maxPrefixes}
             </span>
             <span
               className={`px-1.5 py-0.5 border text-[10px] ${
-                suffixCount >= 3
+                suffixCount >= maxSuffixes
                   ? 'border-[#FFB800] text-[#FFB800] bg-[#1F1A0E]'
                   : 'border-[#252922] text-[#8E9587] bg-[#171A15]'
               }`}
             >
-              后缀 {suffixCount}/3
+              后缀 {suffixCount}/{maxSuffixes}
             </span>
             {corruptedCount > 0 && (
               <span className="px-1.5 py-0.5 border border-[#FF3B30]/60 text-[#FF3B30] bg-[#241212] text-[10px]">
@@ -804,8 +1248,8 @@ export function ItemModCraftPanel({
               const groupBlocked = !alreadySelected && usedGroups.has(family.group);
               const slotFull =
                 !alreadySelected &&
-                ((family.affixType === 'Prefix' && prefixCount >= 3) ||
-                  (family.affixType === 'Suffix' && suffixCount >= 3) ||
+                ((family.affixType === 'Prefix' && prefixCount >= maxPrefixes) ||
+                  (family.affixType === 'Suffix' && suffixCount >= maxSuffixes) ||
                   (family.affixType === 'Corrupted' && corruptedCount >= 1));
               const disabled = alreadySelected || groupBlocked || slotFull || !bestTier;
 

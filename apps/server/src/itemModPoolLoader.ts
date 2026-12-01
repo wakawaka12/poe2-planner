@@ -308,6 +308,41 @@ function extractRangesAndTranslate(
   return { ranges, linesZhTw };
 }
 
+function detectSpellElementRestriction(
+  tags: string[]
+): ItemBaseMeta['spellElementRestriction'] | undefined {
+  const allElems = ['fire', 'cold', 'lightning', 'chaos', 'physical'] as const;
+  const tagSet = new Set(tags);
+  const allowed = allElems.filter((el) => !tagSet.has(`no_${el}_spell_mods`));
+  if (allowed.length === 1 && tags.some((t) => t.startsWith('no_') && t.endsWith('_spell_mods'))) {
+    return allowed[0];
+  }
+  return undefined;
+}
+
+function parsePrefixSuffixLimitsAndTranslateImplicit(
+  implicit: string,
+  dictIndex: DictionaryIndex
+): { implicitZhTw: string; maxPrefixes?: number; maxSuffixes?: number } {
+  const pMatch = implicit.match(/([+-]\d+)\s+Prefix Modifiers?\s+allowed/i);
+  const sMatch = implicit.match(/([+-]\d+)\s+Suffix Modifiers?\s+allowed/i);
+  if (pMatch || sMatch) {
+    const dp = pMatch ? Number(pMatch[1]) : 0;
+    const ds = sMatch ? Number(sMatch[1]) : 0;
+    const parts: string[] = [];
+    if (dp !== 0) parts.push(`${dp > 0 ? `+${dp}` : dp} 前綴詞綴上限`);
+    if (ds !== 0) parts.push(`${ds > 0 ? `+${ds}` : ds} 後綴詞綴上限`);
+    return {
+      implicitZhTw: parts.join('，'),
+      maxPrefixes: Math.max(0, 3 + dp),
+      maxSuffixes: Math.max(0, 3 + ds)
+    };
+  }
+  return {
+    implicitZhTw: extractRangesAndTranslate([implicit], dictIndex).linesZhTw[0]
+  };
+}
+
 function parseItemBasesFromFile(
   raw: string,
   dictIndex: DictionaryIndex
@@ -346,8 +381,13 @@ function parseItemBasesFromFile(
 
     const implicit = parseStringField(block, 'implicit');
     let implicitZhTw: string | undefined;
+    let maxPrefixes: number | undefined;
+    let maxSuffixes: number | undefined;
     if (implicit) {
-      implicitZhTw = extractRangesAndTranslate([implicit], dictIndex).linesZhTw[0];
+      const impRes = parsePrefixSuffixLimitsAndTranslateImplicit(implicit, dictIndex);
+      implicitZhTw = impRes.implicitZhTw;
+      maxPrefixes = impRes.maxPrefixes;
+      maxSuffixes = impRes.maxSuffixes;
     }
 
     const reqBlock = parseSubTableBlock(block, 'req');
@@ -381,8 +421,31 @@ function parseItemBasesFromFile(
         }
       : undefined;
 
+    const hasArmourStats = Boolean(
+      armourSummary &&
+        (armourSummary.armour ||
+          armourSummary.evasion ||
+          armourSummary.energyShield ||
+          armourSummary.ward ||
+          armourSummary.blockChance)
+    );
+    const hasWeaponStats = Boolean(
+      weaponSummary &&
+        (weaponSummary.physicalMin || weaponSummary.physicalMax || weaponSummary.attackRate)
+    );
+
+    // 跳过活动荣誉专属（demigods）以及无属性无隐性的空占位基底（如占位 "Ring"）
+    if (tags.includes('demigods')) continue;
+    if (!implicit && !hasArmourStats && !hasWeaponStats && !(req && req.level)) {
+      continue;
+    }
+
     const validSlots = resolveValidSlotsForBase(type, name, tags);
     const nameZhTw = translateNameEnToZhTw(name, dictIndex);
+    const spellElementRestriction = detectSpellElementRestriction(tags);
+    const isRuneforged =
+      Boolean(armourSummary?.ward && armourSummary.ward > 0) ||
+      /^Runeforged\s+/i.test(name);
 
     results.push({
       name,
@@ -391,21 +454,15 @@ function parseItemBasesFromFile(
       ...(subType ? { subType } : {}),
       socketLimit,
       tags,
+      ...(spellElementRestriction ? { spellElementRestriction } : {}),
+      ...(isRuneforged ? { isRuneforged: true } : {}),
+      ...(maxPrefixes !== undefined ? { maxPrefixes } : {}),
+      ...(maxSuffixes !== undefined ? { maxSuffixes } : {}),
       ...(implicit ? { implicit } : {}),
       ...(implicitZhTw ? { implicitZhTw } : {}),
       ...(req && (req.level || req.str || req.dex || req.int) ? { req } : {}),
-      ...(armourSummary &&
-      (armourSummary.armour ||
-        armourSummary.evasion ||
-        armourSummary.energyShield ||
-        armourSummary.ward ||
-        armourSummary.blockChance)
-        ? { armourSummary }
-        : {}),
-      ...(weaponSummary &&
-      (weaponSummary.physicalMin || weaponSummary.physicalMax || weaponSummary.attackRate)
-        ? { weaponSummary }
-        : {}),
+      ...(hasArmourStats && armourSummary ? { armourSummary } : {}),
+      ...(hasWeaponStats && weaponSummary ? { weaponSummary } : {}),
       icon: lookupItemIcon(name, name, 'RARE', dictIndex, type),
       validSlots
     });
@@ -550,8 +607,10 @@ export async function loadItemModPool(
 
   const files = (await readdir(basesDir)).filter((f) => f.endsWith('.lua'));
   const bases: ItemBaseMeta[] = [];
+  const baseByIdLower = new Map<string, ItemBaseMeta>();
   const baseByNameLower = new Map<string, ItemBaseMeta>();
   const jewelNamesLower = new Set<string>();
+  const rawCollected: ItemBaseMeta[] = [];
 
   for (const file of files) {
     if (file === 'jewel.lua') {
@@ -567,11 +626,29 @@ export async function loadItemModPool(
     const raw = await readFile(join(basesDir, file), 'utf8');
     for (const base of parseItemBasesFromFile(raw, dictIndex)) {
       if (base.validSlots.length === 0) continue;
-      bases.push(base);
-      baseByNameLower.set(base.name.toLowerCase(), base);
-      if (base.nameZhTw) {
-        baseByNameLower.set(base.nameZhTw.toLowerCase(), base);
-      }
+      rawCollected.push(base);
+    }
+  }
+
+  // 为同名但不同隐性/标签的基底（如 Two-Stone Ring、Shrine Sceptre）生成唯一 id
+  const nameTotals = new Map<string, number>();
+  for (const b of rawCollected) {
+    nameTotals.set(b.name, (nameTotals.get(b.name) ?? 0) + 1);
+  }
+  const nameCursor = new Map<string, number>();
+  for (const b of rawCollected) {
+    const total = nameTotals.get(b.name) ?? 1;
+    const idx = (nameCursor.get(b.name) ?? 0) + 1;
+    nameCursor.set(b.name, idx);
+    const id = total > 1 ? `${b.name}#${idx}` : b.name;
+    const finalized: ItemBaseMeta = { ...b, id };
+    bases.push(finalized);
+    baseByIdLower.set(id.toLowerCase(), finalized);
+    if (!baseByNameLower.has(b.name.toLowerCase())) {
+      baseByNameLower.set(b.name.toLowerCase(), finalized);
+    }
+    if (b.nameZhTw && !baseByNameLower.has(b.nameZhTw.toLowerCase())) {
+      baseByNameLower.set(b.nameZhTw.toLowerCase(), finalized);
     }
   }
 
@@ -589,11 +666,13 @@ export async function loadItemModPool(
 
   const poolCache = new Map<string, ItemModPoolResponse>();
 
-  const getPoolForBase = (baseName: string): ItemModPoolResponse | null => {
-    const base = baseByNameLower.get(baseName.trim().toLowerCase());
+  const getPoolForBase = (baseNameOrId: string): ItemModPoolResponse | null => {
+    const q = baseNameOrId.trim().toLowerCase();
+    const base = baseByIdLower.get(q) ?? baseByNameLower.get(q);
     if (!base) return null;
 
-    const cached = poolCache.get(base.name);
+    const cacheKey = base.id ?? base.name;
+    const cached = poolCache.get(cacheKey);
     if (cached) return cached;
 
     const tagSet = new Set(base.tags);
@@ -680,7 +759,7 @@ export async function loadItemModPool(
       base,
       families
     };
-    poolCache.set(base.name, response);
+    poolCache.set(cacheKey, response);
     return response;
   };
 
