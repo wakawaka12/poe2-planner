@@ -355,17 +355,22 @@ export function BuildHistoryDrawer({
           )}
         </div>
 
-        <div className="px-4 py-2.5 border-t border-[#252922] bg-[#0E100D] flex items-center justify-between text-[11px] text-[#8E9587] shrink-0">
-          <label className="flex items-center gap-1.5 cursor-pointer select-none">
-            <input
-              type="checkbox"
-              checked={autoClose}
-              onChange={(e) => setAutoClose(e.target.checked)}
-              className="accent-[#FFB800]"
-            />
-            切换后自动收起抽屉
-          </label>
-          <span>点击卡片即可一键切换</span>
+        <div className="px-4 py-2.5 border-t border-[#252922] bg-[#0E100D] space-y-1 text-[11px] text-[#8E9587] shrink-0">
+          <div className="flex items-center justify-between">
+            <label className="flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={autoClose}
+                onChange={(e) => setAutoClose(e.target.checked)}
+                className="accent-[#FFB800]"
+              />
+              切换后自动收起抽屉
+            </label>
+            <span>点击卡片即可一键切换</span>
+          </div>
+          <div className="text-[10px] text-[#5A6055]">
+            按当前设备/浏览器独立隔离存储，跨设备请使用导入导出迁移。
+          </div>
         </div>
       </aside>
     </div>

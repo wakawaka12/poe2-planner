@@ -18,6 +18,15 @@ const POE_API_BASE_URL = 'https://api.pathofexile.com';
 const DEFAULT_REDIRECT_URI = 'http://127.0.0.1:5173/api/auth/poe/callback';
 const DEFAULT_SCOPES = ['account:profile', 'account:leagues', 'account:characters'];
 const STATE_TTL_MS = 10 * 60 * 1000;
+const VALID_SCOPE_RE = /^[a-f0-9]{24,64}$/;
+
+function assertValidScopeId(scopeId: string): string {
+  const clean = (scopeId || '').trim().toLowerCase();
+  if (!VALID_SCOPE_RE.test(clean)) {
+    throw new Error('无效的用户作用域标识');
+  }
+  return clean;
+}
 
 interface StoredAuthRecord {
   accessToken: string;
@@ -39,6 +48,7 @@ interface EncryptedEnvelope {
 }
 
 interface PendingOAuthState {
+  scopeId: string;
   codeVerifier: string;
   redirectUri: string;
   scopes: string[];
@@ -104,17 +114,21 @@ Thank you very much!`;
 export class PoeAccountService {
   private readonly repoRoot: string;
   private readonly authDir: string;
-  private readonly storePath: string;
+  private readonly usersDir: string;
   private readonly keyPath: string;
   private readonly loadedDotEnvKeys = new Set<string>();
   private readonly pendingStates = new Map<string, PendingOAuthState>();
-  private cachedStore: StoredAuthRecord | null | undefined = undefined;
+  private readonly storeCacheByScope = new Map<string, StoredAuthRecord | null>();
 
   constructor(repoRoot: string, opts?: { authDir?: string }) {
     this.repoRoot = repoRoot;
     this.authDir = opts?.authDir ?? join(repoRoot, 'data', 'auth');
-    this.storePath = join(this.authDir, 'poe-account.json');
+    this.usersDir = join(this.authDir, 'users');
     this.keyPath = join(this.authDir, '.key');
+  }
+
+  private getStorePath(scopeId: string): string {
+    return join(this.usersDir, `${assertValidScopeId(scopeId)}.json`);
   }
 
   /**
@@ -191,15 +205,16 @@ export class PoeAccountService {
     return generated;
   }
 
-  async loadStore(): Promise<StoredAuthRecord | null> {
-    if (this.cachedStore !== undefined) {
-      return this.cachedStore;
+  async loadStore(scopeId: string): Promise<StoredAuthRecord | null> {
+    const cleanScope = assertValidScopeId(scopeId);
+    if (this.storeCacheByScope.has(cleanScope)) {
+      return this.storeCacheByScope.get(cleanScope) ?? null;
     }
     try {
-      const raw = await readFile(this.storePath, 'utf8');
+      const raw = await readFile(this.getStorePath(cleanScope), 'utf8');
       const env = JSON.parse(raw) as EncryptedEnvelope;
       if (env.v !== 1 || env.alg !== 'aes-256-gcm' || !env.iv || !env.tag || !env.data) {
-        this.cachedStore = null;
+        this.storeCacheByScope.set(cleanScope, null);
         return null;
       }
       const key = await this.getOrCreateEncryptionKey();
@@ -213,16 +228,18 @@ export class PoeAccountService {
         decipher.update(Buffer.from(env.data, 'base64')),
         decipher.final()
       ]).toString('utf8');
-      this.cachedStore = JSON.parse(plain) as StoredAuthRecord;
-      return this.cachedStore;
+      const record = JSON.parse(plain) as StoredAuthRecord;
+      this.storeCacheByScope.set(cleanScope, record);
+      return record;
     } catch {
-      this.cachedStore = null;
+      this.storeCacheByScope.set(cleanScope, null);
       return null;
     }
   }
 
-  async saveStore(record: StoredAuthRecord): Promise<void> {
-    await mkdir(this.authDir, { recursive: true });
+  async saveStore(scopeId: string, record: StoredAuthRecord): Promise<void> {
+    const cleanScope = assertValidScopeId(scopeId);
+    await mkdir(this.usersDir, { recursive: true });
     const key = await this.getOrCreateEncryptionKey();
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm', key, iv);
@@ -238,19 +255,20 @@ export class PoeAccountService {
       tag: tag.toString('base64'),
       data: encrypted.toString('base64')
     };
-    await writeFile(this.storePath, JSON.stringify(envelope, null, 2), { mode: 0o600 });
-    this.cachedStore = record;
+    await writeFile(this.getStorePath(cleanScope), JSON.stringify(envelope, null, 2), { mode: 0o600 });
+    this.storeCacheByScope.set(cleanScope, record);
   }
 
-  async unbind(): Promise<PoeAccountStatus> {
-    this.cachedStore = null;
-    await rm(this.storePath, { force: true });
-    return this.getStatus();
+  async unbind(scopeId: string): Promise<PoeAccountStatus> {
+    const cleanScope = assertValidScopeId(scopeId);
+    this.storeCacheByScope.set(cleanScope, null);
+    await rm(this.getStorePath(cleanScope), { force: true });
+    return this.getStatus(cleanScope);
   }
 
-  async getStatus(reloadEnv = false): Promise<PoeAccountStatus> {
+  async getStatus(scopeId: string, reloadEnv = false): Promise<PoeAccountStatus> {
     const cfg = reloadEnv ? await this.reloadEnvConfig() : this.getConfig();
-    const store = await this.loadStore();
+    const store = await this.loadStore(scopeId);
     const configured = Boolean(cfg.clientId);
     const clientIdPreview = cfg.clientId
       ? cfg.clientId.length > 8
@@ -282,7 +300,8 @@ export class PoeAccountService {
     }
   }
 
-  createAuthorizeUrl(): { authorizeUrl: string; state: string } {
+  createAuthorizeUrl(scopeId: string): { authorizeUrl: string; state: string } {
+    const cleanScope = assertValidScopeId(scopeId);
     const cfg = this.getConfig();
     if (!cfg.clientId) {
       throw new Error('尚未配置 POE_OAUTH_CLIENT_ID，请先在项目根目录 .env 中填入 GGG OAuth 凭证');
@@ -294,6 +313,7 @@ export class PoeAccountService {
     const state = randomBytes(16).toString('hex');
 
     this.pendingStates.set(state, {
+      scopeId: cleanScope,
       codeVerifier,
       redirectUri: cfg.redirectUri,
       scopes: cfg.scopes,
@@ -316,7 +336,10 @@ export class PoeAccountService {
     };
   }
 
-  async handleCallback(code: string, state: string): Promise<PoeAccountStatus> {
+  async handleCallback(
+    code: string,
+    state: string
+  ): Promise<{ status: PoeAccountStatus; scopeId: string }> {
     if (!code || !state) {
       throw new Error('缺少 OAuth 回调参数 code 或 state');
     }
@@ -406,12 +429,13 @@ export class PoeAccountService {
       needsReauth: false
     };
 
-    await this.saveStore(record);
-    return this.getStatus();
+    await this.saveStore(pending.scopeId, record);
+    return { status: await this.getStatus(pending.scopeId), scopeId: pending.scopeId };
   }
 
-  private async getValidAccessToken(forceRefresh = false): Promise<string> {
-    const store = await this.loadStore();
+  private async getValidAccessToken(scopeId: string, forceRefresh = false): Promise<string> {
+    const cleanScope = assertValidScopeId(scopeId);
+    const store = await this.loadStore(cleanScope);
     if (!store?.accessToken) {
       throw new Error('尚未绑定 PoE2 官方账号，请先完成 OAuth 授权');
     }
@@ -424,7 +448,7 @@ export class PoeAccountService {
     }
 
     if (!store.refreshToken) {
-      await this.saveStore({ ...store, needsReauth: true });
+      await this.saveStore(cleanScope, { ...store, needsReauth: true });
       throw new Error('GGG 授权凭证已过期且无 refresh_token，请重新绑定账号');
     }
 
@@ -453,7 +477,7 @@ export class PoeAccountService {
     });
 
     if (!res.ok) {
-      await this.saveStore({ ...store, needsReauth: true });
+      await this.saveStore(cleanScope, { ...store, needsReauth: true });
       throw new Error(`GGG 授权续签失败 (HTTP ${res.status})，请重新绑定账号`);
     }
 
@@ -464,7 +488,7 @@ export class PoeAccountService {
       scope?: string;
     };
     if (!refreshed.access_token) {
-      await this.saveStore({ ...store, needsReauth: true });
+      await this.saveStore(cleanScope, { ...store, needsReauth: true });
       throw new Error('GGG 授权续签响应无效，请重新绑定账号');
     }
 
@@ -479,13 +503,13 @@ export class PoeAccountService {
       scopes: refreshed.scope ? refreshed.scope.split(/\s+/).filter(Boolean) : store.scopes,
       needsReauth: false
     };
-    await this.saveStore(updated);
+    await this.saveStore(cleanScope, updated);
     return updated.accessToken;
   }
 
-  private async fetchApiWithRetry<T>(path: string): Promise<T> {
+  private async fetchApiWithRetry<T>(scopeId: string, path: string): Promise<T> {
     const cfg = this.getConfig();
-    let token = await this.getValidAccessToken(false);
+    let token = await this.getValidAccessToken(scopeId, false);
     let res = await fetch(`${POE_API_BASE_URL}${path}`, {
       headers: {
         Authorization: `Bearer ${token}`,
@@ -495,7 +519,7 @@ export class PoeAccountService {
     });
 
     if (res.status === 401) {
-      token = await this.getValidAccessToken(true);
+      token = await this.getValidAccessToken(scopeId, true);
       res = await fetch(`${POE_API_BASE_URL}${path}`, {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -518,7 +542,7 @@ export class PoeAccountService {
     return (await res.json()) as T;
   }
 
-  async fetchCharacters(realm = 'poe2'): Promise<PoeCharacterSummary[]> {
+  async fetchCharacters(scopeId: string, realm = 'poe2'): Promise<PoeCharacterSummary[]> {
     const data = await this.fetchApiWithRetry<{
       characters?: Array<{
         id?: string;
@@ -530,7 +554,7 @@ export class PoeAccountService {
         experience?: number;
         current?: boolean;
       }>;
-    }>(`/character/${encodeURIComponent(realm)}`);
+    }>(scopeId, `/character/${encodeURIComponent(realm)}`);
 
     const list = Array.isArray(data.characters) ? data.characters : [];
     return list
@@ -548,13 +572,19 @@ export class PoeAccountService {
       .sort((a, b) => b.level - a.level);
   }
 
-  async fetchCharacterDetail(name: string, realm = 'poe2'): Promise<Record<string, unknown>> {
+  async fetchCharacterDetail(
+    scopeId: string,
+    name: string,
+    realm = 'poe2'
+  ): Promise<Record<string, unknown>> {
+    const cleanScope = assertValidScopeId(scopeId);
     const raw = await this.fetchApiWithRetry<Record<string, unknown>>(
+      cleanScope,
       `/character/${encodeURIComponent(realm)}/${encodeURIComponent(name)}`
     );
-    const store = await this.loadStore();
+    const store = await this.loadStore(cleanScope);
     if (store) {
-      await this.saveStore({
+      await this.saveStore(cleanScope, {
         ...store,
         lastSyncAt: new Date().toISOString()
       });

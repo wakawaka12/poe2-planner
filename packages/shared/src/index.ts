@@ -715,6 +715,8 @@ export interface ItemBaseMeta {
   maxSuffixes?: number;
   implicit?: string;
   implicitZhTw?: string;
+  grantedSkillName?: string;
+  grantedSkillDescZhTw?: string;
   req?: {
     level?: number;
     str?: number;

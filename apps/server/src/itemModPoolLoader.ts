@@ -47,11 +47,11 @@ const SKIP_BASE_FILES = new Set([
   'jewel.lua'
 ]);
 
-function unescapeLuaString(raw: string): string {
+function unescapeLuaString(raw: string, preserveNewlines = false): string {
   return raw
     .replace(/\\"/g, '"')
     .replace(/\\'/g, "'")
-    .replace(/\\n/g, ' ')
+    .replace(/\\n/g, preserveNewlines ? '\n' : ' ')
     .replace(/\\\\/g, '\\')
     .trim();
 }
@@ -174,10 +174,14 @@ function parseTopLevelStringsFromBlock(block: string): string[] {
   return results;
 }
 
-function parseStringField(block: string, fieldName: string): string | undefined {
+function parseStringField(
+  block: string,
+  fieldName: string,
+  preserveNewlines = false
+): string | undefined {
   const re = new RegExp(`(?:^|[,{\\s])${fieldName}\\s*=\\s*"((?:[^"\\\\]|\\\\.)*)"`, 'm');
   const m = block.match(re);
-  return m ? unescapeLuaString(m[1]) : undefined;
+  return m ? unescapeLuaString(m[1], preserveNewlines) : undefined;
 }
 
 function parseNumberField(block: string, fieldName: string): number | undefined {
@@ -323,23 +327,79 @@ function detectSpellElementRestriction(
 function parsePrefixSuffixLimitsAndTranslateImplicit(
   implicit: string,
   dictIndex: DictionaryIndex
-): { implicitZhTw: string; maxPrefixes?: number; maxSuffixes?: number } {
-  const pMatch = implicit.match(/([+-]\d+)\s+Prefix Modifiers?\s+allowed/i);
-  const sMatch = implicit.match(/([+-]\d+)\s+Suffix Modifiers?\s+allowed/i);
-  if (pMatch || sMatch) {
-    const dp = pMatch ? Number(pMatch[1]) : 0;
-    const ds = sMatch ? Number(sMatch[1]) : 0;
-    const parts: string[] = [];
-    if (dp !== 0) parts.push(`${dp > 0 ? `+${dp}` : dp} 前綴詞綴上限`);
-    if (ds !== 0) parts.push(`${ds > 0 ? `+${ds}` : ds} 後綴詞綴上限`);
-    return {
-      implicitZhTw: parts.join('，'),
-      maxPrefixes: Math.max(0, 3 + dp),
-      maxSuffixes: Math.max(0, 3 + ds)
-    };
+): {
+  implicitZhTw: string;
+  maxPrefixes?: number;
+  maxSuffixes?: number;
+  grantedSkillName?: string;
+} {
+  const lines = implicit
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  let maxPrefixes: number | undefined;
+  let maxSuffixes: number | undefined;
+  let grantedSkillName: string | undefined;
+  const translatedLines: string[] = [];
+  const variantSkillNamesZh: string[] = [];
+  const variantSeen = new Set<string>();
+
+  for (const rawLine of lines) {
+    const varMatch = rawLine.match(/^\{variant:\d+\}(.*)$/);
+    if (varMatch) {
+      const inner = varMatch[1].trim();
+      const skillMatch = inner.match(/^Grants Skill:\s*(?:Level\s*(?:\([^)]+\)|\d+)\s*)?(.+)$/i);
+      if (skillMatch) {
+        const skillEn = skillMatch[1].trim();
+        const skillZh = translateNameEnToZhTw(skillEn, dictIndex) || skillEn;
+        if (!variantSeen.has(skillZh)) {
+          variantSeen.add(skillZh);
+          variantSkillNamesZh.push(skillZh);
+        }
+      }
+      continue;
+    }
+
+    const pMatch = rawLine.match(/([+-]\d+)\s+Prefix Modifiers?\s+allowed/i);
+    if (pMatch) {
+      const dp = Number(pMatch[1]);
+      maxPrefixes = Math.max(0, 3 + dp);
+      translatedLines.push(`${dp > 0 ? `+${dp}` : dp} 前綴詞綴上限`);
+      continue;
+    }
+
+    const sMatch = rawLine.match(/([+-]\d+)\s+Suffix Modifiers?\s+allowed/i);
+    if (sMatch) {
+      const ds = Number(sMatch[1]);
+      maxSuffixes = Math.max(0, 3 + ds);
+      translatedLines.push(`${ds > 0 ? `+${ds}` : ds} 後綴詞綴上限`);
+      continue;
+    }
+
+    const skillMatch = rawLine.match(/^Grants Skill:\s*(?:Level\s*(?:\([^)]+\)|\d+)\s*)?(.+)$/i);
+    if (skillMatch && !grantedSkillName) {
+      grantedSkillName = skillMatch[1].trim();
+    }
+
+    const tr = extractRangesAndTranslate([rawLine], dictIndex).linesZhTw[0];
+    translatedLines.push(tr || rawLine);
   }
+
+  if (variantSkillNamesZh.length > 0) {
+    const preview = variantSkillNamesZh.slice(0, 4).join(' / ');
+    translatedLines.push(
+      `隨機賦予技能（共 ${variantSkillNamesZh.length} 種可選：${preview}${
+        variantSkillNamesZh.length > 4 ? ' 等' : ''
+      }）`
+    );
+  }
+
   return {
-    implicitZhTw: extractRangesAndTranslate([implicit], dictIndex).linesZhTw[0]
+    implicitZhTw: translatedLines.join('\n'),
+    ...(maxPrefixes !== undefined ? { maxPrefixes } : {}),
+    ...(maxSuffixes !== undefined ? { maxSuffixes } : {}),
+    ...(grantedSkillName ? { grantedSkillName } : {})
   };
 }
 
@@ -379,15 +439,17 @@ function parseItemBasesFromFile(
       }
     }
 
-    const implicit = parseStringField(block, 'implicit');
+    const implicit = parseStringField(block, 'implicit', true);
     let implicitZhTw: string | undefined;
     let maxPrefixes: number | undefined;
     let maxSuffixes: number | undefined;
+    let grantedSkillName: string | undefined;
     if (implicit) {
       const impRes = parsePrefixSuffixLimitsAndTranslateImplicit(implicit, dictIndex);
       implicitZhTw = impRes.implicitZhTw;
       maxPrefixes = impRes.maxPrefixes;
       maxSuffixes = impRes.maxSuffixes;
+      grantedSkillName = impRes.grantedSkillName;
     }
 
     const reqBlock = parseSubTableBlock(block, 'req');
@@ -441,7 +503,9 @@ function parseItemBasesFromFile(
     }
 
     const validSlots = resolveValidSlotsForBase(type, name, tags);
-    const nameZhTw = translateNameEnToZhTw(name, dictIndex);
+    const nameZhTw = translateNameEnToZhTw(name, dictIndex)
+      .replace(/\(Purity of Cold\)|（Purity of Cold）/gi, '（冰霜淨化）')
+      .replace(/\(Purity of Lighting\)|（Purity of Lighting）/gi, '（閃電淨化）');
     const spellElementRestriction = detectSpellElementRestriction(tags);
     const isRuneforged =
       Boolean(armourSummary?.ward && armourSummary.ward > 0) ||
@@ -460,6 +524,7 @@ function parseItemBasesFromFile(
       ...(maxSuffixes !== undefined ? { maxSuffixes } : {}),
       ...(implicit ? { implicit } : {}),
       ...(implicitZhTw ? { implicitZhTw } : {}),
+      ...(grantedSkillName ? { grantedSkillName } : {}),
       ...(req && (req.level || req.str || req.dex || req.int) ? { req } : {}),
       ...(hasArmourStats && armourSummary ? { armourSummary } : {}),
       ...(hasWeaponStats && weaponSummary ? { weaponSummary } : {}),

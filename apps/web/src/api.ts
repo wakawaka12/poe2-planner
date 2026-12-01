@@ -18,11 +18,51 @@ import type {
   UniqueJewelTemplate
 } from '@poe2-planner/shared';
 
+const CLIENT_UID_STORAGE_KEY = 'poe2_client_uid_v1';
+const VALID_CLIENT_UID_RE = /^[a-f0-9]{24,64}$/;
+
+let cachedClientUid: string | null = null;
+
+function generateHexUid(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function getOrCreateClientUid(): string {
+  if (cachedClientUid && VALID_CLIENT_UID_RE.test(cachedClientUid)) {
+    return cachedClientUid;
+  }
+  try {
+    const existing = globalThis.localStorage?.getItem(CLIENT_UID_STORAGE_KEY)?.trim().toLowerCase();
+    if (existing && VALID_CLIENT_UID_RE.test(existing)) {
+      cachedClientUid = existing;
+      return existing;
+    }
+    const created = generateHexUid();
+    globalThis.localStorage?.setItem(CLIENT_UID_STORAGE_KEY, created);
+    cachedClientUid = created;
+    return created;
+  } catch {
+    cachedClientUid = generateHexUid();
+    return cachedClientUid;
+  }
+}
+
 async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const uid = getOrCreateClientUid();
   const res = await fetch(url, {
+    credentials: 'same-origin',
     ...init,
     headers: {
       'Content-Type': 'application/json',
+      'X-Client-Id': uid,
       ...(init?.headers ?? {})
     }
   });

@@ -277,13 +277,26 @@ export function buildCraftedItemRawText(params: {
     implicitLines.push(...filled);
   }
 
-  // 未选用瓦尔基底词缀时，保留基底本身固有固定词缀（取最大值）
+  // 未选用瓦尔基底词缀时，保留基底本身固有固定词缀（取最大值，按换行拆分以保证 Implicits 行数准确）
   if (corruptedSelected.length === 0 && base.implicit) {
-    const cleanImplicit = base.implicit.replace(
-      /\(([-+]?\d+(?:\.\d+)?)-([-+]?\d+(?:\.\d+)?)\)/g,
-      (_, _a: string, bStr: string) => bStr
-    );
-    implicitLines.push(cleanImplicit);
+    const rawLines = base.implicit
+      .split('\n')
+      .map((l) => l.trim())
+      .filter(Boolean);
+    for (const rawLine of rawLines) {
+      let line = rawLine;
+      const varMatch = line.match(/^\{variant:(\d+)\}(.*)$/);
+      if (varMatch) {
+        if (varMatch[1] !== '1') continue;
+        line = varMatch[2].trim();
+      }
+      if (!line) continue;
+      const cleanLine = line.replace(
+        /\(([-+]?\d+(?:\.\d+)?)-([-+]?\d+(?:\.\d+)?)\)/g,
+        (_, _a: string, bStr: string) => bStr
+      );
+      implicitLines.push(cleanLine);
+    }
   }
 
   for (const mod of selectedMods) {
@@ -332,7 +345,7 @@ export function ItemModCraftPanel({
   const [basePickerOpen, setBasePickerOpen] = useState(false);
   const [selectedBaseType, setSelectedBaseType] = useState<string>('all');
   const [selectedSubType, setSelectedSubType] = useState<string>('all');
-  const [runeforgedMode, setRuneforgedMode] = useState<'all' | 'hide' | 'only'>('all');
+  const [runeforgedMode, setRuneforgedMode] = useState<'all' | 'hide' | 'only'>('hide');
   const [baseSortBy, setBaseSortBy] = useState<'level' | 'stat'>('level');
   const [selectedBaseKey, setSelectedBaseKey] = useState<string>('');
   const [itemLevel, setItemLevel] = useState<number>(82);
@@ -354,10 +367,10 @@ export function ItemModCraftPanel({
     setBasePickerOpen(false);
     setSelectedBaseType('all');
     setSelectedSubType('all');
-    setRuneforgedMode('all');
     setBaseQuery('');
 
     if (slotBases.length === 0) {
+      setRuneforgedMode('hide');
       setSelectedBaseKey('');
       return;
     }
@@ -367,6 +380,7 @@ export function ItemModCraftPanel({
             (b) => b.name.toLowerCase() === (activeSlotState.baseName || '').toLowerCase()
           )
         : undefined;
+    setRuneforgedMode(equippedBase?.isRuneforged ? 'all' : 'hide');
     const stillValid = slotBases.find((b) => getBaseKey(b) === selectedBaseKey);
     if (equippedBase) {
       setSelectedBaseKey(getBaseKey(equippedBase));
@@ -496,13 +510,16 @@ export function ItemModCraftPanel({
 
   const filteredBases = useMemo(() => {
     const terms = expandCnQueryToTerms(baseQuery);
+    const explicitlySearchingRuneforged = /符[锻鍛]|结界|結界|runeforged|ward/i.test(baseQuery);
     const list = slotBases.filter((b) => {
       if (selectedBaseType !== 'all' && b.type !== selectedBaseType) return false;
       if (selectedSubType !== 'all' && b.subType !== selectedSubType) return false;
-      if (runeforgedMode === 'hide' && b.isRuneforged) return false;
+      if (runeforgedMode === 'hide' && !explicitlySearchingRuneforged && b.isRuneforged) {
+        return false;
+      }
       if (runeforgedMode === 'only' && !b.isRuneforged) return false;
       if (terms.length > 0) {
-        const hay = `${b.nameZhTw} ${b.name} ${getBaseTypeLabel(b.type, 'zh-TW')} ${getSubTypeLabel(b.subType, 'zh-TW')} ${b.implicitZhTw ?? ''} ${b.implicit ?? ''}`;
+        const hay = `${b.nameZhTw} ${b.name} ${getBaseTypeLabel(b.type, 'zh-TW')} ${getSubTypeLabel(b.subType, 'zh-TW')} ${b.implicitZhTw ?? ''} ${b.implicit ?? ''} ${b.grantedSkillDescZhTw ?? ''}`;
         if (!matchesExpandedTerms(hay, terms)) return false;
       }
       return true;
@@ -756,16 +773,28 @@ export function ItemModCraftPanel({
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 flex-wrap pt-0.5 border-t border-[#171A15] text-[10px]">
-              {currentBase.implicit ? (
-                <span className="text-[#93C5FD]">
-                  固有基底：{formatTerm(currentBase.implicitZhTw || currentBase.implicit, termMode)}
-                </span>
-              ) : (
-                <span className="text-[#5A6055]">无固有基底词缀</span>
-              )}
+            <div className="flex items-start justify-between gap-2 pt-1 border-t border-[#171A15] text-[10px]">
+              <div className="min-w-0 flex-1 space-y-0.5">
+                {currentBase.implicit ? (
+                  (currentBase.implicitZhTw || currentBase.implicit)
+                    .split('\n')
+                    .map((line, i) => (
+                      <div key={i} className="text-[#93C5FD] leading-snug">
+                        {i === 0 ? '固有基底：' : '　　　　　'}
+                        {formatTerm(line, termMode)}
+                      </div>
+                    ))
+                ) : (
+                  <div className="text-[#5A6055]">无固有基底词缀</div>
+                )}
+                {currentBase.grantedSkillDescZhTw && (
+                  <div className="text-[#8EA8A8] leading-snug">
+                    自带技能说明：{formatTerm(currentBase.grantedSkillDescZhTw, termMode)}
+                  </div>
+                )}
+              </div>
               {modPool && (
-                <span className="text-[#00E676] ml-auto">
+                <span className="text-[#00E676] ml-auto shrink-0">
                   合法词缀：{modPool.families.length} 族
                 </span>
               )}
@@ -858,11 +887,11 @@ export function ItemModCraftPanel({
                         : 'border-[#00E5FF]/60 bg-[#0E1E22] text-[#00E5FF]'
                     }`}
                   >
-                    {runeforgedMode === 'all'
-                      ? '符锻基底：包含'
-                      : runeforgedMode === 'hide'
-                        ? '符锻基底：已隐藏'
-                        : '仅看符锻基底'}
+                    {runeforgedMode === 'hide'
+                      ? '常规底材（已隐藏符锻）'
+                      : runeforgedMode === 'all'
+                        ? '全部底材（含符锻）'
+                        : '仅看符锻（结界）'}
                   </button>
                 )}
               </div>
@@ -963,8 +992,18 @@ export function ItemModCraftPanel({
                           {statsText && <span className="text-[#A8B0A0]">{statsText}</span>}
                         </div>
                         {b.implicit && (
-                          <div className="text-[10px] text-[#93C5FD] truncate">
-                            基底：{formatTerm(b.implicitZhTw || b.implicit, termMode)}
+                          <div className="space-y-0.5 pt-0.5">
+                            {(b.implicitZhTw || b.implicit).split('\n').map((line, idx) => (
+                              <div key={idx} className="text-[10px] text-[#93C5FD] leading-snug">
+                                {idx === 0 ? '基底：' : ''}
+                                {formatTerm(line, termMode)}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                        {b.grantedSkillDescZhTw && (
+                          <div className="text-[10px] text-[#8EA8A8] line-clamp-2 leading-snug">
+                            技能效果：{formatTerm(b.grantedSkillDescZhTw, termMode)}
                           </div>
                         )}
                       </div>

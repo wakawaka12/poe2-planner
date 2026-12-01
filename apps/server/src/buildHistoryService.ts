@@ -8,6 +8,15 @@ import type {
 } from '@poe2-planner/shared';
 
 const MAX_UNPINNED_ITEMS = 80;
+const VALID_SCOPE_RE = /^[a-f0-9]{24,64}$/;
+
+function assertValidScopeId(scopeId: string): string {
+  const clean = (scopeId || '').trim().toLowerCase();
+  if (!VALID_SCOPE_RE.test(clean)) {
+    throw new Error('无效的用户作用域标识');
+  }
+  return clean;
+}
 
 export interface BuildHistoryRecord {
   summary: BuildHistorySummary;
@@ -62,73 +71,90 @@ function sortSummaries(records: BuildHistoryRecord[]): BuildHistorySummary[] {
 }
 
 /**
- * 历史 BD 持久化存储服务（保存于 D 盘 data/history/builds.json）
+ * 历史 BD 持久化存储服务（按设备/浏览器作用域独立存储于 data/history/users/<scopeId>.json）
  */
 export class BuildHistoryService {
-  private readonly historyDir: string;
-  private readonly filePath: string;
-  private cached: BuildHistoryRecord[] | null = null;
-  private writeQueue: Promise<void> = Promise.resolve();
+  private readonly usersDir: string;
+  private readonly cacheByScope = new Map<string, BuildHistoryRecord[]>();
+  private readonly writeQueueByScope = new Map<string, Promise<void>>();
 
   constructor(repoRoot: string, opts?: { historyDir?: string }) {
-    this.historyDir = opts?.historyDir ?? join(repoRoot, 'data', 'history');
-    this.filePath = join(this.historyDir, 'builds.json');
+    const historyDir = opts?.historyDir ?? join(repoRoot, 'data', 'history');
+    this.usersDir = join(historyDir, 'users');
   }
 
-  private async ensureLoaded(): Promise<BuildHistoryRecord[]> {
-    if (this.cached !== null) return this.cached;
+  private getFilePath(scopeId: string): string {
+    return join(this.usersDir, `${assertValidScopeId(scopeId)}.json`);
+  }
+
+  private async ensureLoaded(scopeId: string): Promise<BuildHistoryRecord[]> {
+    const cleanScope = assertValidScopeId(scopeId);
+    const hit = this.cacheByScope.get(cleanScope);
+    if (hit !== undefined) return hit;
+
+    const filePath = this.getFilePath(cleanScope);
     try {
-      const raw = await readFile(this.filePath, 'utf8');
+      const raw = await readFile(filePath, 'utf8');
       const parsed = JSON.parse(raw) as Partial<BuildHistoryStoreFile>;
       if (Array.isArray(parsed.records)) {
-        this.cached = parsed.records.filter(
+        const filtered = parsed.records.filter(
           (r): r is BuildHistoryRecord =>
             Boolean(r && r.summary && typeof r.summary.id === 'string' && typeof r.xml === 'string')
         );
-        return this.cached;
+        this.cacheByScope.set(cleanScope, filtered);
+        return filtered;
       }
     } catch {
-      // 首次无文件时初始化为空列表
+      // 首次无文件时初始化为空列表（不继承旧全局数据，保证不同设备严格隔离）
     }
-    this.cached = [];
-    return this.cached;
+    const empty: BuildHistoryRecord[] = [];
+    this.cacheByScope.set(cleanScope, empty);
+    return empty;
   }
 
-  private async persist(records: BuildHistoryRecord[]): Promise<void> {
-    this.writeQueue = this.writeQueue.then(async () => {
-      await mkdir(this.historyDir, { recursive: true });
+  private async persist(scopeId: string, records: BuildHistoryRecord[]): Promise<void> {
+    const cleanScope = assertValidScopeId(scopeId);
+    const filePath = this.getFilePath(cleanScope);
+    const prevQueue = this.writeQueueByScope.get(cleanScope) ?? Promise.resolve();
+    const nextTask = prevQueue.then(async () => {
+      await mkdir(this.usersDir, { recursive: true });
       const payload: BuildHistoryStoreFile = { version: 1, records };
-      const tmpPath = `${this.filePath}.tmp`;
+      const tmpPath = `${filePath}.tmp`;
       const json = JSON.stringify(payload, null, 2);
       await writeFile(tmpPath, json, 'utf8');
       try {
-        await rename(tmpPath, this.filePath);
+        await rename(tmpPath, filePath);
       } catch {
-        await writeFile(this.filePath, json, 'utf8');
+        await writeFile(filePath, json, 'utf8');
       }
     });
-    await this.writeQueue;
+    this.writeQueueByScope.set(cleanScope, nextTask);
+    await nextTask;
   }
 
-  async list(): Promise<BuildHistorySummary[]> {
-    const records = await this.ensureLoaded();
+  async list(scopeId: string): Promise<BuildHistorySummary[]> {
+    const records = await this.ensureLoaded(scopeId);
     return sortSummaries(records);
   }
 
-  async get(id: string): Promise<BuildHistoryRecord | null> {
-    const records = await this.ensureLoaded();
+  async get(scopeId: string, id: string): Promise<BuildHistoryRecord | null> {
+    const records = await this.ensureLoaded(scopeId);
     return records.find((r) => r.summary.id === id) ?? null;
   }
 
-  async save(input: {
-    id?: string;
-    title?: string;
-    sourceFormat?: BuildHistorySource;
-    xml: string;
-    calc: CalcResult;
-    pinned?: boolean;
-  }): Promise<BuildHistorySummary> {
-    const records = await this.ensureLoaded();
+  async save(
+    scopeId: string,
+    input: {
+      id?: string;
+      title?: string;
+      sourceFormat?: BuildHistorySource;
+      xml: string;
+      calc: CalcResult;
+      pinned?: boolean;
+    }
+  ): Promise<BuildHistorySummary> {
+    const cleanScope = assertValidScopeId(scopeId);
+    const records = await this.ensureLoaded(cleanScope);
     const metrics = extractHistorySummaryMetrics(input.calc);
     const now = new Date().toISOString();
 
@@ -146,7 +172,7 @@ export class BuildHistoryService {
           updatedAt: now
         };
         records[idx] = { summary: nextSummary, xml: input.xml };
-        await this.persist(records);
+        await this.persist(cleanScope, records);
         return nextSummary;
       }
     }
@@ -175,16 +201,19 @@ export class BuildHistoryService {
       .filter((r) => !r.summary.pinned)
       .sort((a, b) => b.summary.updatedAt.localeCompare(a.summary.updatedAt))
       .slice(0, MAX_UNPINNED_ITEMS);
-    this.cached = [...pinned, ...unpinned];
-    await this.persist(this.cached);
+    const nextRecords = [...pinned, ...unpinned];
+    this.cacheByScope.set(cleanScope, nextRecords);
+    await this.persist(cleanScope, nextRecords);
     return summary;
   }
 
   async updateMeta(
+    scopeId: string,
     id: string,
     patch: { title?: string; pinned?: boolean }
   ): Promise<BuildHistorySummary | null> {
-    const records = await this.ensureLoaded();
+    const cleanScope = assertValidScopeId(scopeId);
+    const records = await this.ensureLoaded(cleanScope);
     const idx = records.findIndex((r) => r.summary.id === id);
     if (idx < 0) return null;
     const prev = records[idx];
@@ -197,16 +226,17 @@ export class BuildHistoryService {
       updatedAt: new Date().toISOString()
     };
     records[idx] = { ...prev, summary: nextSummary };
-    await this.persist(records);
+    await this.persist(cleanScope, records);
     return nextSummary;
   }
 
-  async remove(id: string): Promise<boolean> {
-    const records = await this.ensureLoaded();
+  async remove(scopeId: string, id: string): Promise<boolean> {
+    const cleanScope = assertValidScopeId(scopeId);
+    const records = await this.ensureLoaded(cleanScope);
     const next = records.filter((r) => r.summary.id !== id);
     if (next.length === records.length) return false;
-    this.cached = next;
-    await this.persist(this.cached);
+    this.cacheByScope.set(cleanScope, next);
+    await this.persist(cleanScope, next);
     return true;
   }
 }

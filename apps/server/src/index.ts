@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -78,6 +78,55 @@ const BLANK_BUILD_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <ItemSet id="1"/>
   </Items>
 </PathOfBuilding2>`;
+
+const VALID_SCOPE_RE = /^[a-f0-9]{24,64}$/;
+const SCOPE_COOKIE_NAME = 'poe2_uid';
+
+function parseCookieValue(cookieHeader: string | undefined, name: string): string | undefined {
+  if (!cookieHeader) return undefined;
+  for (const part of cookieHeader.split(';')) {
+    const eqIdx = part.indexOf('=');
+    if (eqIdx <= 0) continue;
+    const key = part.slice(0, eqIdx).trim();
+    if (key === name) {
+      return decodeURIComponent(part.slice(eqIdx + 1).trim());
+    }
+  }
+  return undefined;
+}
+
+function appendScopeCookie(reply: FastifyReply, scopeId: string): void {
+  // 生产环境可能通过纯 HTTP 端口访问，因此不加 Secure 属性；HttpOnly + SameSite=Lax 保障多设备隔离
+  const cookieVal = `${SCOPE_COOKIE_NAME}=${scopeId}; Path=/; HttpOnly; SameSite=Lax; Max-Age=31536000`;
+  const existing = reply.getHeader('Set-Cookie');
+  if (!existing) {
+    reply.header('Set-Cookie', cookieVal);
+  } else if (Array.isArray(existing)) {
+    reply.header('Set-Cookie', [...existing.map(String), cookieVal]);
+  } else {
+    reply.header('Set-Cookie', [String(existing), cookieVal]);
+  }
+}
+
+function resolveUserScopeId(req: FastifyRequest, reply: FastifyReply): string {
+  reply.header('Cache-Control', 'no-store, private');
+  const cookieRaw = parseCookieValue(req.headers.cookie, SCOPE_COOKIE_NAME)?.trim().toLowerCase();
+  const headerRaw =
+    typeof req.headers['x-client-id'] === 'string'
+      ? req.headers['x-client-id'].trim().toLowerCase()
+      : undefined;
+
+  if (cookieRaw && VALID_SCOPE_RE.test(cookieRaw)) {
+    return cookieRaw;
+  }
+  if (headerRaw && VALID_SCOPE_RE.test(headerRaw)) {
+    appendScopeCookie(reply, headerRaw);
+    return headerRaw;
+  }
+  const generated = randomBytes(16).toString('hex');
+  appendScopeCookie(reply, generated);
+  return generated;
+}
 
 function createCachedJsonPayload(data: unknown, maxAgeSec = 86400) {
   const rawBuf = Buffer.from(JSON.stringify(data), 'utf8');
@@ -260,7 +309,11 @@ async function main() {
     bodyLimit: 4 * 1024 * 1024
   });
 
-  await app.register(cors, { origin: true });
+  await app.register(cors, {
+    origin: true,
+    credentials: true,
+    allowedHeaders: ['Content-Type', 'X-Client-Id']
+  });
 
   const poeAccount = new PoeAccountService(REPO_ROOT);
   await poeAccount.reloadEnvConfig();
@@ -340,18 +393,40 @@ async function main() {
       }
     }
     let enrichedCount = 0;
+    const skillDescByLower = new Map<string, string>();
     for (const gemItem of gemsMeta) {
       const hit =
         gemCatalog[gemItem.refName] ?? catalogByLower.get(gemItem.refName.toLowerCase());
       if (hit?.description) {
         gemItem.descriptionZhTw = translateSkillLineEnToZhTw(hit.description, dictIndex).text;
+        skillDescByLower.set(gemItem.refName.toLowerCase(), gemItem.descriptionZhTw);
         enrichedCount++;
       }
       if (hit?.tagString) {
         gemItem.tagsZhTw = translateSkillTagsEnToZhTw(hit.tagString, dictIndex);
       }
     }
-    console.log(`[server] 已丰富宝石描述词库: ${enrichedCount}/${gemsMeta.length}`);
+    for (const [skillName, info] of Object.entries(gemCatalog)) {
+      const low = skillName.toLowerCase();
+      if (info?.description && !skillDescByLower.has(low)) {
+        skillDescByLower.set(low, translateSkillLineEnToZhTw(info.description, dictIndex).text);
+      }
+    }
+
+    let baseSkillDescCount = 0;
+    for (const base of itemModPool.bases) {
+      if (!base.grantedSkillName) continue;
+      const low = base.grantedSkillName.toLowerCase();
+      const aliasLow = low === 'skeletal warrior minion' ? 'skeletal warrior' : low;
+      const desc = skillDescByLower.get(low) ?? skillDescByLower.get(aliasLow);
+      if (desc) {
+        base.grantedSkillDescZhTw = desc;
+        baseSkillDescCount++;
+      }
+    }
+    console.log(
+      `[server] 已丰富宝石描述词库: ${enrichedCount}/${gemsMeta.length}，基底自带技能说明: ${baseSkillDescCount}`
+    );
   } catch (err) {
     console.warn('[server] 获取宝石目录描述失败:', (err as Error).message);
   }
@@ -741,16 +816,18 @@ async function main() {
     return `${proto}://${host}`;
   };
 
-  app.get<{ Querystring: { reload?: string } }>('/api/auth/poe/status', async (req) => {
+  app.get<{ Querystring: { reload?: string } }>('/api/auth/poe/status', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
     const reload = req.query?.reload === '1' || req.query?.reload === 'true';
-    const status = await poeAccount.getStatus(reload);
+    const status = await poeAccount.getStatus(scopeId, reload);
     return { ok: true, status };
   });
 
   app.get<{ Querystring: { redirect?: string } }>('/api/auth/poe/login', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
     try {
       await poeAccount.reloadEnvConfig();
-      const { authorizeUrl } = poeAccount.createAuthorizeUrl();
+      const { authorizeUrl } = poeAccount.createAuthorizeUrl(scopeId);
       if (req.query?.redirect === '1' || req.query?.redirect === 'true') {
         return reply.redirect(authorizeUrl);
       }
@@ -768,13 +845,15 @@ async function main() {
       error_description?: string;
     };
   }>('/api/auth/poe/callback', async (req, reply) => {
+    reply.header('Cache-Control', 'no-store, private');
     const frontendBase = resolveFrontendBase(req.headers);
     if (req.query?.error) {
       const reason = req.query.error_description || req.query.error || '授权已取消';
       return reply.redirect(`${frontendBase}/?poe_auth=error&reason=${encodeURIComponent(reason)}`);
     }
     try {
-      await poeAccount.handleCallback(req.query?.code || '', req.query?.state || '');
+      const result = await poeAccount.handleCallback(req.query?.code || '', req.query?.state || '');
+      appendScopeCookie(reply, result.scopeId);
       return reply.redirect(`${frontendBase}/?poe_auth=ok`);
     } catch (err) {
       return reply.redirect(
@@ -783,14 +862,16 @@ async function main() {
     }
   });
 
-  app.post('/api/auth/poe/unbind', async () => {
-    const status = await poeAccount.unbind();
+  app.post('/api/auth/poe/unbind', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
+    const status = await poeAccount.unbind(scopeId);
     return { ok: true, status };
   });
 
-  app.get('/api/account/characters', async (_req, reply) => {
+  app.get('/api/account/characters', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
     try {
-      const rawChars = await poeAccount.fetchCharacters('poe2');
+      const rawChars = await poeAccount.fetchCharacters(scopeId, 'poe2');
       const characters = rawChars.map((ch) => {
         const zh =
           ASCENDANCY_ZH_TW[ch.className] ??
@@ -828,8 +909,9 @@ async function main() {
   };
 
   app.post<{ Params: { name: string } }>('/api/account/characters/:name/import', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
     try {
-      const charData = await poeAccount.fetchCharacterDetail(req.params.name, 'poe2');
+      const charData = await poeAccount.fetchCharacterDetail(scopeId, req.params.name, 'poe2');
       return await runCharacterJsonImport(charData);
     } catch (err) {
       return reply.status(400).send({ ok: false, error: (err as Error).message });
@@ -865,8 +947,9 @@ async function main() {
     }
   );
 
-  app.get('/api/history', async () => {
-    const items = await buildHistory.list();
+  app.get('/api/history', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
+    const items = await buildHistory.list(scopeId);
     return { ok: true, items };
   });
 
@@ -880,6 +963,7 @@ async function main() {
       pinned?: boolean;
     };
   }>('/api/history', async (req, reply) => {
+    const scopeId = resolveUserScopeId(req, reply);
     const xml = req.body?.xml?.trim();
     if (!xml) {
       return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
@@ -893,7 +977,7 @@ async function main() {
       if (!calc.ok) {
         return reply.status(400).send({ ok: false, error: calc.error || '构筑校验失败' });
       }
-      const item = await buildHistory.save({
+      const item = await buildHistory.save(scopeId, {
         id: req.body?.id,
         title: req.body?.title,
         sourceFormat: req.body?.sourceFormat,
@@ -911,7 +995,8 @@ async function main() {
     Params: { id: string };
     Body: { title?: string; pinned?: boolean };
   }>('/api/history/:id', async (req, reply) => {
-    const item = await buildHistory.updateMeta(req.params.id, {
+    const scopeId = resolveUserScopeId(req, reply);
+    const item = await buildHistory.updateMeta(scopeId, req.params.id, {
       title: req.body?.title,
       pinned: req.body?.pinned
     });
@@ -922,7 +1007,8 @@ async function main() {
   });
 
   app.delete<{ Params: { id: string } }>('/api/history/:id', async (req, reply) => {
-    const removed = await buildHistory.remove(req.params.id);
+    const scopeId = resolveUserScopeId(req, reply);
+    const removed = await buildHistory.remove(scopeId, req.params.id);
     if (!removed) {
       return reply.status(404).send({ ok: false, error: '未找到指定历史构筑' });
     }
@@ -930,7 +1016,8 @@ async function main() {
   });
 
   app.post<{ Params: { id: string } }>('/api/history/:id/load', async (req, reply) => {
-    const rec = await buildHistory.get(req.params.id);
+    const scopeId = resolveUserScopeId(req, reply);
+    const rec = await buildHistory.get(scopeId, req.params.id);
     if (!rec) {
       return reply.status(404).send({ ok: false, error: '未找到指定历史构筑' });
     }
@@ -939,7 +1026,7 @@ async function main() {
     if (!enriched.ok) {
       return reply.status(400).send({ ok: false, error: enriched.error || '加载历史构筑失败' });
     }
-    const updatedSummary = await buildHistory.save({
+    const updatedSummary = await buildHistory.save(scopeId, {
       id: rec.summary.id,
       title: rec.summary.title,
       sourceFormat: rec.summary.sourceFormat,
