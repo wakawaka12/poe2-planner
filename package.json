@@ -7,6 +7,7 @@
     "build:forge": "pnpm --filter @poe2-build-forge/schema build && pnpm --filter @poe2-build-forge/core build",
     "sync-data": "tsx scripts/sync-data.ts",
     "verify:m1": "tsx scripts/verify-m1.ts",
+    "ops:digest": "tsx scripts/export-ops-digest.ts",
     "dev:server": "pnpm --filter @poe2-planner/server dev",
     "dev:web": "pnpm --filter @poe2-planner/web dev"
   },

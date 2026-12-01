@@ -19,3 +19,6 @@ tools/
 .env
 .env.*
 !.env.example
+
+# 线上运行日志脱敏导出快照（不入 Git，仅本地生成后同步到 Drive / NotebookLM）
+docs/ops-digest-*.md
