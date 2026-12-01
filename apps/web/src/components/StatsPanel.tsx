@@ -228,6 +228,23 @@ export function StatsPanel({
   const totalNodes = state?.tree.nodes.length ?? 0;
   const ws1Count = state?.tree.weaponSet1Nodes.length ?? 0;
   const ws2Count = state?.tree.weaponSet2Nodes.length ?? 0;
+  const pp = state?.tree.passivePoints;
+  const charLevel = state?.level ?? buildInfo.level ?? 1;
+  const questMax = pp?.questPointsMax ?? 24;
+  const maxRegular = pp?.maxRegularPoints ?? Math.max(0, charLevel - 1 + questMax);
+  const regularUsed = pp?.regularUsed ?? Math.max(0, totalNodes - Math.min(ws1Count, ws2Count));
+  const maxWs = pp?.maxWeaponSetPoints ?? 24;
+  const ascUsed = pp?.ascUsed ?? 0;
+  const maxAsc = pp?.maxAscPoints ?? 8;
+  const currentActiveWs =
+    currentEntry?.group.activeWeaponSet ?? state?.activeWeaponSet ?? (state?.useSecondWeaponSet ? 2 : 1);
+  const currentGroupIsBoth = Boolean(
+    currentEntry &&
+      currentEntry.group.set1 !== false &&
+      currentEntry.group.set2 !== false &&
+      !currentEntry.group.weaponSetLocked &&
+      !currentEntry.group.weaponSetForcedBoth
+  );
 
   const hasSkillMechanics = Boolean(
     activeSkill &&
@@ -269,9 +286,39 @@ export function StatsPanel({
       {/* 顶部技能切换与核心仪表 */}
       <div className="p-3.5 border-b border-[#252922] bg-[#141713] space-y-2">
         <div className="flex items-center justify-between gap-2 text-[11px] text-[#8E9587]">
-          <span className="truncate">
-            {isInspectingNonMain ? '预览技能' : '主力技能'}
-          </span>
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span className="truncate">
+              {isInspectingNonMain ? '预览技能' : '主力技能'}
+            </span>
+            {currentEntry &&
+              (currentGroupIsBoth && onMutate ? (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() =>
+                    onMutate({ activeWeaponSet: currentActiveWs === 1 ? 2 : 1 })
+                  }
+                  title="当前技能绑定为通用，点击切换默认手持一号手 / 二号手并重算"
+                  className={`px-1.5 py-0.5 text-[10px] border cursor-pointer shrink-0 ${
+                    currentActiveWs === 2
+                      ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
+                      : 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
+                  }`}
+                >
+                  {currentActiveWs === 2 ? '二号手 II ⇄' : '一号手 I ⇄'}
+                </button>
+              ) : (
+                <span
+                  className={`px-1.5 py-0.5 text-[10px] border shrink-0 ${
+                    currentActiveWs === 2
+                      ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
+                      : 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
+                  }`}
+                >
+                  {currentActiveWs === 2 ? '二号手 II' : '一号手 I'}
+                </span>
+              ))}
+          </div>
           <span className="shrink-0">耗时 {calc.durationMs} ms</span>
         </div>
 
@@ -303,12 +350,18 @@ export function StatsPanel({
               const label =
                 formatTerm(opt.skill.nameZhTw, termMode) || opt.skill.name;
               const prefix = opt.isMainSkill ? '★ [主力] ' : '';
+              const wsTag =
+                opt.group.set1 !== false && opt.group.set2 === false
+                  ? ' [一号手]'
+                  : opt.group.set1 === false && opt.group.set2 !== false
+                    ? ' [二号手]'
+                    : '';
               return (
                 <option
                   key={`${opt.group.index}:${opt.skill.activeIndex}`}
                   value={`${opt.group.index}:${opt.skill.activeIndex}`}
                 >
-                  {`${prefix}#${opt.group.index} ${label} · ${summarizeSkillForOption(opt.skill)}`}
+                  {`${prefix}#${opt.group.index} ${label}${wsTag} · ${summarizeSkillForOption(opt.skill)}`}
                 </option>
               );
             })}
@@ -796,18 +849,56 @@ export function StatsPanel({
           <h3 className="text-[11px] font-semibold text-[#8E9587] uppercase tracking-wider pb-1.5 border-b border-[#252922] mb-1">
             天赋点数统计
           </h3>
-          <div className="grid grid-cols-3 gap-2 pt-1 text-center">
-            <div className="bg-[#171A15] border border-[#252922] p-2">
-              <div className="text-[10px] text-[#8E9587]">总已点</div>
-              <div className="text-sm font-semibold text-[#FFB800] mt-0.5">{totalNodes}</div>
+          <div className="grid grid-cols-2 gap-2 pt-1 text-center">
+            <div
+              className={`bg-[#171A15] border p-2 ${
+                regularUsed > maxRegular ? 'border-[#FF3B30]' : 'border-[#252922]'
+              }`}
+            >
+              <div className="text-[10px] text-[#8E9587]">
+                常规天赋（Lv.{charLevel}+{questMax}剧情）
+              </div>
+              <div
+                className={`text-sm font-semibold mt-0.5 ${
+                  regularUsed > maxRegular ? 'text-[#FF3B30]' : 'text-[#FFB800]'
+                }`}
+              >
+                {regularUsed} / {maxRegular}
+              </div>
             </div>
-            <div className="bg-[#171A15] border border-[#252922] p-2">
-              <div className="text-[10px] text-[#8E9587]">武器集 1</div>
-              <div className="text-sm font-semibold text-[#00E676] mt-0.5">{ws1Count}</div>
+            <div
+              className={`bg-[#171A15] border p-2 ${
+                ascUsed > maxAsc ? 'border-[#FF3B30]' : 'border-[#252922]'
+              }`}
+            >
+              <div className="text-[10px] text-[#8E9587]">升华天赋</div>
+              <div
+                className={`text-sm font-semibold mt-0.5 ${
+                  ascUsed > maxAsc ? 'text-[#FF3B30]' : 'text-[#FFB800]'
+                }`}
+              >
+                {ascUsed} / {maxAsc}
+              </div>
             </div>
-            <div className="bg-[#171A15] border border-[#252922] p-2">
-              <div className="text-[10px] text-[#8E9587]">武器集 2</div>
-              <div className="text-sm font-semibold text-[#FF3B30] mt-0.5">{ws2Count}</div>
+            <div
+              className={`bg-[#171A15] border p-2 ${
+                ws1Count > maxWs ? 'border-[#FF3B30]' : 'border-[#4D2020]'
+              }`}
+            >
+              <div className="text-[10px] text-[#8E9587]">一号手 (红)</div>
+              <div className="text-sm font-semibold text-[#FF3B30] mt-0.5">
+                {ws1Count} / {maxWs}
+              </div>
+            </div>
+            <div
+              className={`bg-[#171A15] border p-2 ${
+                ws2Count > maxWs ? 'border-[#FF3B30]' : 'border-[#1E442A]'
+              }`}
+            >
+              <div className="text-[10px] text-[#8E9587]">二号手 (绿)</div>
+              <div className="text-sm font-semibold text-[#00E676] mt-0.5">
+                {ws2Count} / {maxWs}
+              </div>
             </div>
           </div>
         </section>

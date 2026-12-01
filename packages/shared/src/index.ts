@@ -213,6 +213,11 @@ export interface SkillGroupState {
   mainActiveSkill: number;
   slot?: string;
   source?: string;
+  set1?: boolean;
+  set2?: boolean;
+  weaponSetLocked?: boolean;
+  weaponSetForcedBoth?: boolean;
+  activeWeaponSet?: 1 | 2;
   gems: GemState[];
   activeSkills?: ActiveSkillCalcDetails[];
 }
@@ -438,6 +443,21 @@ export interface ItemCompareResult {
   defence: DefenceStats;
 }
 
+export interface PassivePointBudget {
+  regularUsed: number;
+  sharedUsed: number;
+  weaponSet1Used: number;
+  weaponSet2Used: number;
+  ascUsed: number;
+  secondaryAscUsed: number;
+  questPointsMax: number;
+  extraPoints: number;
+  extraWeaponSetPoints: number;
+  maxRegularPoints: number;
+  maxWeaponSetPoints: number;
+  maxAscPoints: number;
+}
+
 export interface BuildState {
   className: string;
   classNameZhTw?: string;
@@ -445,6 +465,8 @@ export interface BuildState {
   ascendClassNameZhTw?: string;
   level: number;
   mainSocketGroup: number;
+  activeWeaponSet?: 1 | 2;
+  useSecondWeaponSet?: boolean;
   config?: BuildConfigState;
   tree: {
     nodes: number[];
@@ -452,6 +474,8 @@ export interface BuildState {
     weaponSet2Nodes: number[];
     alternateStartNodes?: number[];
     disconnectedAllowedNodes?: number[];
+    freeAllocatedNodes?: number[];
+    passivePoints?: PassivePointBudget;
   };
   skills: SkillGroupState[];
   items: EquippedItemState[];
@@ -464,6 +488,8 @@ export interface BuildMutations {
   ascendClassName?: string;
   mainSocketGroup?: number;
   mainActiveSkill?: { groupIndex: number; activeIndex: number };
+  setSkillWeaponSet?: { groupIndex: number; set1: boolean; set2: boolean };
+  activeWeaponSet?: 1 | 2;
   config?: Partial<BuildConfigState>;
   tree?: {
     nodes: number[];

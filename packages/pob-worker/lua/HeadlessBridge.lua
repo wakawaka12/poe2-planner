@@ -576,6 +576,7 @@ local function extract_build_state()
   local ws2 = json_array({})
   local alternateStartNodes = json_array({})
   local disconnectedAllowedNodes = json_array({})
+  local freeAllocatedNodes = json_array({})
 
   if spec and spec.allocNodes then
     local altSeen = {}
@@ -606,6 +607,9 @@ local function extract_build_state()
         if hasLeap or node.connectedToStart == false then
           table.insert(disconnectedAllowedNodes, id)
         end
+        if node.isFreeAllocate == true then
+          table.insert(freeAllocatedNodes, id)
+        end
       end
     end
     table.sort(nodes)
@@ -613,7 +617,41 @@ local function extract_build_state()
     table.sort(ws2)
     table.sort(alternateStartNodes)
     table.sort(disconnectedAllowedNodes)
+    table.sort(freeAllocatedNodes)
   end
+
+  local pointsUsed, ascUsed, secondaryAscUsed, _, ws1Used, ws2Used = 0, 0, 0, 0, 0, 0
+  if spec and spec.CountAllocNodes then
+    pointsUsed, ascUsed, secondaryAscUsed, _, ws1Used, ws2Used = spec:CountAllocNodes()
+  end
+  local mainOut = (build and build.calcsTab and build.calcsTab.mainOutput) or {}
+  local charLv = (build and tonumber(build.characterLevel)) or 1
+  local questPointsMax = (build and tonumber(build.maxWeaponSets)) or 24
+  if questPointsMax <= 0 then questPointsMax = 24 end
+  local extraPoints = math.floor(num(mainOut.ExtraPoints))
+  local extraWeaponSetPoints = math.floor(num(mainOut.PassivePointsToWeaponSetPoints))
+  local regularUsed = math.max(0, pointsUsed - math.min(ws1Used, ws2Used))
+  local sharedUsed = math.max(0, pointsUsed - ws1Used - ws2Used)
+  local maxRegularPoints = math.max(0, (charLv - 1) + questPointsMax + extraPoints)
+  local maxWeaponSetPoints = questPointsMax + extraWeaponSetPoints
+  local passivePoints = {
+    regularUsed = regularUsed,
+    sharedUsed = sharedUsed,
+    weaponSet1Used = ws1Used,
+    weaponSet2Used = ws2Used,
+    ascUsed = ascUsed,
+    secondaryAscUsed = secondaryAscUsed,
+    questPointsMax = questPointsMax,
+    extraPoints = extraPoints,
+    extraWeaponSetPoints = extraWeaponSetPoints,
+    maxRegularPoints = maxRegularPoints,
+    maxWeaponSetPoints = maxWeaponSetPoints,
+    maxAscPoints = 8,
+  }
+
+  local useSecondWs = (build and build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet == true) or false
+  local activeWs = (build and build.calcsTab and build.calcsTab.mainEnv and tonumber(build.calcsTab.mainEnv.weaponSet))
+    or (useSecondWs and 2 or 1)
 
   local function extract_granted_effect_text(ge, gemData, level, quality)
     local desc = (ge and type(ge.description) == "string") and ge.description or ""
@@ -840,6 +878,14 @@ local function extract_build_state()
             })
           end
         end
+        local wsLocked = (build.skillsTab.IsSocketGroupWeaponSetLocked and build.skillsTab:IsSocketGroupWeaponSetLocked(group)) == true
+        local wsForcedBoth = group.forcedBoth == true
+        local groupSet1 = group.set1 ~= false
+        local groupSet2 = group.set2 ~= false
+        local groupActiveWs = tonumber(group.usingSkillSet)
+          or (build.skillsTab.GetSocketGroupWeaponSet and build.skillsTab:GetSocketGroupWeaponSet(group))
+          or activeWs
+
         table.insert(skills, {
           index = gIdx,
           enabled = group.enabled ~= false,
@@ -847,6 +893,11 @@ local function extract_build_state()
           mainActiveSkill = tonumber(group.mainActiveSkill) or 1,
           slot = group.slot,
           source = group.source or "",
+          set1 = groupSet1,
+          set2 = groupSet2,
+          weaponSetLocked = wsLocked,
+          weaponSetForcedBoth = wsForcedBoth,
+          activeWeaponSet = groupActiveWs,
           gems = gems,
           activeSkills = activeSkillsByGroup[gIdx] or json_array({}),
         })
@@ -1011,6 +1062,8 @@ local function extract_build_state()
     ascendClassName = (spec and spec.curAscendClassName) or "None",
     level = (build and build.characterLevel) or 1,
     mainSocketGroup = (build and tonumber(build.mainSocketGroup)) or 1,
+    activeWeaponSet = activeWs,
+    useSecondWeaponSet = useSecondWs,
     config = configState,
     tree = {
       nodes = nodes,
@@ -1018,6 +1071,8 @@ local function extract_build_state()
       weaponSet2Nodes = ws2,
       alternateStartNodes = alternateStartNodes,
       disconnectedAllowedNodes = disconnectedAllowedNodes,
+      freeAllocatedNodes = freeAllocatedNodes,
+      passivePoints = passivePoints,
     },
     skills = skills,
     items = items,
@@ -1146,6 +1201,31 @@ local function apply_mutations(mut)
     end
   end
 
+  if mut.setSkillWeaponSet and mut.setSkillWeaponSet.groupIndex and build.skillsTab and build.skillsTab.socketGroupList then
+    local g = build.skillsTab.socketGroupList[tonumber(mut.setSkillWeaponSet.groupIndex)]
+    if g then
+      local locked = build.skillsTab.IsSocketGroupWeaponSetLocked and build.skillsTab:IsSocketGroupWeaponSetLocked(g)
+      if not locked and not g.forcedBoth then
+        local s1 = mut.setSkillWeaponSet.set1 == true
+        local s2 = mut.setSkillWeaponSet.set2 == true
+        if not s1 and not s2 then
+          s1 = true
+          s2 = true
+        end
+        g.set1 = s1
+        g.set2 = s2
+        build.skillsTab:ProcessSocketGroup(g)
+      end
+    end
+  end
+
+  if mut.activeWeaponSet == 1 or mut.activeWeaponSet == 2 then
+    if build.itemsTab and build.itemsTab.activeItemSet then
+      build.itemsTab.activeItemSet.useSecondWeaponSet = (mut.activeWeaponSet == 2)
+      build.itemsTab:PopulateSlots()
+    end
+  end
+
   if mut.toggleGroup then
     local g = build.skillsTab.socketGroupList[mut.toggleGroup.groupIndex]
     if g then
@@ -1199,6 +1279,8 @@ local function apply_mutations(mut)
     local newGroup = {
       label = mut.addSkillGroup.label or "",
       enabled = true,
+      set1 = true,
+      set2 = true,
       mainActiveSkill = 1,
       gemList = {
         {
@@ -1290,6 +1372,9 @@ local function apply_mutations(mut)
     end
   end
 
+  if wipeGlobalCache then
+    wipeGlobalCache()
+  end
   build.buildFlag = true
   runCallback("OnFrame")
 end

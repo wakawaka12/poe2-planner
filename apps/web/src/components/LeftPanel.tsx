@@ -377,6 +377,46 @@ export function LeftPanel({
       {/* 技能 Tab */}
       {tab === 'skills' && (
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {/* 当前默认手持武器集（绑定“通用”的技能及辅助效果按此套装计算） */}
+          {buildState && (
+            <div className="bg-[#171A15] border border-[#252922] px-2.5 py-2 flex items-center justify-between gap-2 text-[11px]">
+              <div className="min-w-0">
+                <div className="text-[#E6E8E3] font-medium">默认手持武器集</div>
+                <div className="text-[10px] text-[#8E9587] truncate">
+                  绑定「通用」的技能按此套装重算
+                </div>
+              </div>
+              <div className="flex items-center bg-[#0B0C0A] border border-[#252922] shrink-0">
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => onMutate({ activeWeaponSet: 1 })}
+                  className={`px-2 py-1 cursor-pointer flex items-center gap-1 ${
+                    !buildState.useSecondWeaponSet
+                      ? 'bg-[#241212] text-[#FF3B30] font-semibold'
+                      : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 bg-[#FF3B30] shrink-0" />
+                  一号手 I
+                </button>
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() => onMutate({ activeWeaponSet: 2 })}
+                  className={`px-2 py-1 border-l border-[#252922] cursor-pointer flex items-center gap-1 ${
+                    buildState.useSecondWeaponSet
+                      ? 'bg-[#0F1E16] text-[#00E676] font-semibold'
+                      : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                  }`}
+                >
+                  <span className="w-1.5 h-1.5 bg-[#00E676] shrink-0" />
+                  二号手 II
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* 快速新建主动技能组 */}
           <div className="bg-[#171A15] border border-[#252922] p-2.5">
             <div className="text-[11px] text-[#8E9587] mb-1.5">新增主动技能组（支持简搜繁）</div>
@@ -530,6 +570,111 @@ export function LeftPanel({
                         <Plus className="w-3.5 h-3.5" />
                       </button>
                     </div>
+                  </div>
+
+                  {/* 武器集绑定栏（支持 一号手 / 二号手 / 通用 切换并触发 PoB2 重算） */}
+                  <div className="px-2.5 py-1 border-b border-[#1D211A] bg-[#121511] flex items-center justify-between gap-2 text-[10px]">
+                    <span className="text-[#8E9587] shrink-0">
+                      武器绑定
+                      <span
+                        className={`ml-1 ${
+                          (group.activeWeaponSet ?? buildState.activeWeaponSet ?? 1) === 2
+                            ? 'text-[#00E676]'
+                            : 'text-[#FF3B30]'
+                        }`}
+                      >
+                        · 当前按
+                        {(group.activeWeaponSet ?? buildState.activeWeaponSet ?? 1) === 2
+                          ? '二号手'
+                          : '一号手'}
+                        计算
+                      </span>
+                    </span>
+                    {group.weaponSetLocked ? (
+                      <span
+                        title="武器自带技能，已锁定到对应武器集"
+                        className={`px-1.5 py-0.5 border ${
+                          group.set2 && group.set1 === false
+                            ? 'border-[#00E676]/50 bg-[#0F1E16] text-[#00E676]'
+                            : 'border-[#FF3B30]/50 bg-[#241212] text-[#FF3B30]'
+                        }`}
+                      >
+                        {group.set2 && group.set1 === false ? '锁定二号手' : '锁定一号手'}
+                      </span>
+                    ) : group.weaponSetForcedBoth ? (
+                      <span
+                        title="跨武器集持续保留效果，强制双套装生效"
+                        className="px-1.5 py-0.5 border border-[#4A3B14] bg-[#1C180D] text-[#FFB800]"
+                      >
+                        双套装保留
+                      </span>
+                    ) : (
+                      <div className="flex items-center bg-[#0B0C0A] border border-[#252922]">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() =>
+                            onMutate({
+                              setSkillWeaponSet: {
+                                groupIndex: group.index,
+                                set1: true,
+                                set2: false
+                              }
+                            })
+                          }
+                          title="绑定到一号手（红色武器与红线天赋）"
+                          className={`px-1.5 py-0.5 cursor-pointer ${
+                            group.set1 !== false && group.set2 === false
+                              ? 'bg-[#241212] text-[#FF3B30] font-semibold'
+                              : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                          }`}
+                        >
+                          一号手
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() =>
+                            onMutate({
+                              setSkillWeaponSet: {
+                                groupIndex: group.index,
+                                set1: false,
+                                set2: true
+                              }
+                            })
+                          }
+                          title="绑定到二号手（绿色武器与绿线天赋）"
+                          className={`px-1.5 py-0.5 border-l border-[#252922] cursor-pointer ${
+                            group.set1 === false && group.set2 !== false
+                              ? 'bg-[#0F1E16] text-[#00E676] font-semibold'
+                              : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                          }`}
+                        >
+                          二号手
+                        </button>
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() =>
+                            onMutate({
+                              setSkillWeaponSet: {
+                                groupIndex: group.index,
+                                set1: true,
+                                set2: true
+                              }
+                            })
+                          }
+                          title="两套武器通用，跟随默认手持武器集计算"
+                          className={`px-1.5 py-0.5 border-l border-[#252922] cursor-pointer ${
+                            group.set1 !== false && group.set2 !== false
+                              ? 'bg-[#221D10] text-[#FFB800] font-semibold'
+                              : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                          }`}
+                        >
+                          通用
+                        </button>
+                      </div>
+                    )}
                   </div>
 
                   {/* 实时数值摘要条：所有技能组直接可见 */}

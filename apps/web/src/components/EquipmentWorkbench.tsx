@@ -462,29 +462,48 @@ export function EquipmentWorkbench({
             )}
           </div>
 
-          <div className="flex items-center bg-[#171A15] border border-[#252922] text-[11px] shrink-0">
-            <button
-              type="button"
-              onClick={() => handleSwitchWeaponSet(1)}
-              className={`px-2 py-1 cursor-pointer ${
-                weaponSet === 1
-                  ? 'bg-[#00E676] text-[#0B0C0A] font-semibold'
-                  : 'text-[#8E9587] hover:text-[#E6E8E3]'
-              }`}
-            >
-              武器集 I
-            </button>
-            <button
-              type="button"
-              onClick={() => handleSwitchWeaponSet(2)}
-              className={`px-2 py-1 border-l border-[#252922] cursor-pointer ${
-                weaponSet === 2
-                  ? 'bg-[#FF3B30] text-[#0B0C0A] font-semibold'
-                  : 'text-[#8E9587] hover:text-[#E6E8E3]'
-              }`}
-            >
-              武器集 II
-            </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <div className="flex items-center bg-[#171A15] border border-[#252922] text-[11px]">
+              <button
+                type="button"
+                onClick={() => handleSwitchWeaponSet(1)}
+                className={`px-2 py-1 cursor-pointer ${
+                  weaponSet === 1
+                    ? 'bg-[#FF3B30] text-[#0B0C0A] font-semibold'
+                    : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                }`}
+              >
+                一号手 I
+              </button>
+              <button
+                type="button"
+                onClick={() => handleSwitchWeaponSet(2)}
+                className={`px-2 py-1 border-l border-[#252922] cursor-pointer ${
+                  weaponSet === 2
+                    ? 'bg-[#00E676] text-[#0B0C0A] font-semibold'
+                    : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                }`}
+              >
+                二号手 II
+              </button>
+            </div>
+            {buildState && (
+              <button
+                type="button"
+                disabled={loading || (buildState.useSecondWeaponSet ? 2 : 1) === weaponSet}
+                onClick={() => onMutate({ activeWeaponSet: weaponSet })}
+                title="将当前查看的武器集设为“通用”技能默认手持套装并重算"
+                className={`px-2 py-1 border text-[10px] cursor-pointer ${
+                  (buildState.useSecondWeaponSet ? 2 : 1) === weaponSet
+                    ? 'border-[#FFB800]/60 bg-[#221D10] text-[#FFB800] cursor-default'
+                    : 'border-[#363C31] bg-[#171A15] text-[#8E9587] hover:text-[#FFB800] hover:border-[#FFB800]'
+                }`}
+              >
+                {(buildState.useSecondWeaponSet ? 2 : 1) === weaponSet
+                  ? '默认手持'
+                  : '设为默认手持'}
+              </button>
+            )}
           </div>
         </div>
 
