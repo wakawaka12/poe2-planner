@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import { ChevronLeft, ChevronRight, Upload, X } from 'lucide-react';
 import type {
   BuildHistorySource,
@@ -33,16 +33,58 @@ import {
   saveBuildHistoryApi,
   updateBuildHistoryApi
 } from './api';
-import { AccountBindModal } from './components/AccountBindModal';
-import { BuildHistoryDrawer } from './components/BuildHistoryDrawer';
-import { EquipmentWorkbench } from './components/EquipmentWorkbench';
-import { JewelSocketModal } from './components/JewelSocketModal';
 import { LeftPanel } from './components/LeftPanel';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
 import { StatsPanel } from './components/StatsPanel';
 import { TopBar } from './components/TopBar';
 import type { TermScriptMode } from './utils/search';
 import { pruneDisconnectedNodes } from './utils/treeGraph';
+
+const AccountBindModal = lazy(() =>
+  import('./components/AccountBindModal').then((m) => ({ default: m.AccountBindModal }))
+);
+const BuildHistoryDrawer = lazy(() =>
+  import('./components/BuildHistoryDrawer').then((m) => ({ default: m.BuildHistoryDrawer }))
+);
+const EquipmentWorkbench = lazy(() =>
+  import('./components/EquipmentWorkbench').then((m) => ({ default: m.EquipmentWorkbench }))
+);
+const JewelSocketModal = lazy(() =>
+  import('./components/JewelSocketModal').then((m) => ({ default: m.JewelSocketModal }))
+);
+
+const BUILD_XML_STORAGE_KEY = 'poe2_current_build_xml';
+const BUILD_CALC_STORAGE_KEY = 'poe2_current_build_calc_v1';
+
+function readCachedBuildSnapshot(): { xml: string; calc: CalcResult | null } {
+  try {
+    const savedXml = localStorage.getItem(BUILD_XML_STORAGE_KEY) ?? '';
+    const rawCalc = localStorage.getItem(BUILD_CALC_STORAGE_KEY);
+    if (savedXml && rawCalc) {
+      const parsed = JSON.parse(rawCalc) as CalcResult;
+      if (parsed && parsed.ok && parsed.state) {
+        return { xml: savedXml, calc: { ...parsed, xml: savedXml } };
+      }
+    }
+    return { xml: savedXml, calc: null };
+  } catch {
+    return { xml: '', calc: null };
+  }
+}
+
+function persistBuildSnapshot(next: CalcResult) {
+  if (!next.ok) return;
+  try {
+    if (next.xml) {
+      localStorage.setItem(BUILD_XML_STORAGE_KEY, next.xml);
+    }
+    // 剔除大体积 xml 字段减少 localStorage 空间占用
+    const { xml: _omitXml, ...slimCalc } = next;
+    localStorage.setItem(BUILD_CALC_STORAGE_KEY, JSON.stringify(slimCalc));
+  } catch {
+    // 忽略配额限制异常
+  }
+}
 
 export function App() {
   const [treeMeta, setTreeMeta] = useState<TreeMetaResponse | null>(null);
@@ -57,10 +99,14 @@ export function App() {
     groupIndex: number;
     activeIndex: number;
   } | null>(null);
-  const [xml, setXml] = useState<string>('');
-  const [calc, setCalc] = useState<CalcResult | null>(null);
+  const initialSnapshotRef = useRef<{ xml: string; calc: CalcResult | null } | null>(null);
+  if (initialSnapshotRef.current === null) {
+    initialSnapshotRef.current = readCachedBuildSnapshot();
+  }
+  const [xml, setXml] = useState<string>(initialSnapshotRef.current.xml);
+  const [calc, setCalc] = useState<CalcResult | null>(initialSnapshotRef.current.calc);
   const [prevCalc, setPrevCalc] = useState<CalcResult | null>(null);
-  const [loading, setLoading] = useState<boolean>(true);
+  const [loading, setLoading] = useState<boolean>(!initialSnapshotRef.current.calc);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [termMode, setTermMode] = useState<TermScriptMode>(() => {
     try {
@@ -168,58 +214,48 @@ export function App() {
     }
     setCalc(next);
     if (next.xml) {
-        setXml(next.xml);
-        try {
-          localStorage.setItem('poe2_current_build_xml', next.xml);
-        } catch {}
-      }
+      setXml(next.xml);
+    }
+    persistBuildSnapshot(next);
   };
 
   useEffect(() => {
     let active = true;
+    const snap = initialSnapshotRef.current ?? { xml: '', calc: null };
+
+    // 非首屏重元数据后台异步加载，不阻塞主画布渲染与计算结果呈现
+    void Promise.all([
+      fetchJewelsMeta().catch(() => null),
+      fetchUniquesMeta().catch(() => null),
+      fetchRunesMeta().catch(() => null),
+      fetchItemBasesMeta().catch(() => null)
+    ]).then(([jewelsRes, uniquesRes, runesRes, itemBasesRes]) => {
+      if (!active) return;
+      if (jewelsRes) setJewelsMeta(jewelsRes.jewels);
+      if (uniquesRes) setUniquesMeta(uniquesRes.uniques);
+      if (runesRes) setRunesMeta(runesRes.runes);
+      if (itemBasesRes?.bases) setItemBasesMeta(itemBasesRes.bases);
+    });
+
     (async () => {
       try {
-        const [tree, gems, jewelsRes, uniquesRes, runesRes, itemBasesRes, sample, poeStatus, histList] =
-          await Promise.all([
-            fetchTreeMeta(),
-            fetchGemsMeta(),
-            fetchJewelsMeta(),
-            fetchUniquesMeta(),
-            fetchRunesMeta(),
-            fetchItemBasesMeta().catch(() => ({ ok: false, bases: [] as ItemBaseMeta[] })),
-            fetchSampleBuild(),
-            fetchPoeAccountStatus().catch(() => null),
-            fetchBuildHistoryApi().catch(() => [] as BuildHistorySummary[])
-          ]);
+        const needsBuildFetch = !snap.xml || !snap.calc;
+        const [tree, gems, poeStatus, histList, fetchedBuild] = await Promise.all([
+          fetchTreeMeta(),
+          fetchGemsMeta(),
+          fetchPoeAccountStatus().catch(() => null),
+          fetchBuildHistoryApi().catch(() => [] as BuildHistorySummary[]),
+          needsBuildFetch
+            ? snap.xml
+              ? importBuild(snap.xml).catch(() => null)
+              : fetchSampleBuild()
+            : Promise.resolve(null)
+        ]);
         if (!active) return;
         setTreeMeta(tree);
         setGemsMeta(gems.gems);
-        setJewelsMeta(jewelsRes.jewels);
-        setUniquesMeta(uniquesRes.uniques);
-        setRunesMeta(runesRes.runes);
-        setItemBasesMeta(itemBasesRes.bases);
         if (poeStatus) setAccountStatus(poeStatus);
         setHistoryItems(histList);
-
-        // 若本地存储有最近构筑的 XML，恢复并重新计算
-        const storedXml = (() => {
-          try {
-            return localStorage.getItem('poe2_current_build_xml');
-          } catch {
-            return null;
-          }
-        })();
-        if (storedXml) {
-          // 使用 importBuild 解析并计算构筑
-          void (async () => {
-            try {
-              const result = await importBuild(storedXml);
-              applyCalcResult(result, false);
-            } catch (e) {
-              console.error('加载本地构筑失败', e);
-            }
-          })();
-        }
 
         const params = new URLSearchParams(window.location.search);
         const poeAuth = params.get('poe_auth');
@@ -239,25 +275,37 @@ export function App() {
             showNotice('err', `官方账号绑定失败：${reason || '请重试'}`);
           }
         }
-        if (sample.ok) {
-          setCalc(sample);
-          if (sample.xml) setXml(sample.xml);
-          if (histList.length === 0 && sample.xml) {
-            saveBuildHistoryApi({
-              title: '示范构筑 · 血法師 電球',
-              sourceFormat: 'sample',
-              xml: sample.xml,
-              calc: sample
-            })
-              .then((saved) => {
-                if (!active) return;
-                setActiveHistoryId(saved.id);
-                setHistoryItems([saved]);
+
+        if (fetchedBuild) {
+          if (fetchedBuild.ok) {
+            setCalc(fetchedBuild);
+            if (fetchedBuild.xml) setXml(fetchedBuild.xml);
+            persistBuildSnapshot(fetchedBuild);
+            if (!snap.xml && histList.length === 0 && fetchedBuild.xml) {
+              saveBuildHistoryApi({
+                title: '示范构筑 · 血法師 電球',
+                sourceFormat: 'sample',
+                xml: fetchedBuild.xml,
+                calc: fetchedBuild
               })
-              .catch(() => undefined);
+                .then((saved) => {
+                  if (!active) return;
+                  setActiveHistoryId(saved.id);
+                  setHistoryItems([saved]);
+                })
+                .catch(() => undefined);
+            }
+          } else if (snap.xml) {
+            // 若本地 XML 恢复失败，降级拉一次示范构筑
+            const fallback = await fetchSampleBuild();
+            if (active && fallback.ok) {
+              setCalc(fallback);
+              if (fallback.xml) setXml(fallback.xml);
+              persistBuildSnapshot(fallback);
+            }
+          } else {
+            showNotice('err', fetchedBuild.error || '示范构筑初始化失败');
           }
-        } else {
-          showNotice('err', sample.error || '示范构筑初始化失败');
         }
       } catch (err) {
         if (active) showNotice('err', (err as Error).message);
@@ -585,18 +633,26 @@ export function App() {
               onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
             />
           ) : (
-            <EquipmentWorkbench
-              xml={xml}
-              calc={calc}
-              buildState={calc?.state ?? null}
-              runesMeta={runesMeta}
-              uniquesMeta={uniquesMeta}
-              itemBasesMeta={itemBasesMeta}
-              loading={loading}
-              termMode={termMode}
-              onMutate={(m) => void handleMutate(m)}
-              onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
-            />
+            <Suspense
+              fallback={
+                <div className="flex-1 flex items-center justify-center bg-[#0B0C0A] text-xs text-[#8E9587]">
+                  正在加载装备人偶台...
+                </div>
+              }
+            >
+              <EquipmentWorkbench
+                xml={xml}
+                calc={calc}
+                buildState={calc?.state ?? null}
+                runesMeta={runesMeta}
+                uniquesMeta={uniquesMeta}
+                itemBasesMeta={itemBasesMeta}
+                loading={loading}
+                termMode={termMode}
+                onMutate={(m) => void handleMutate(m)}
+                onOpenJewelSocket={(nid) => setActiveJewelNodeId(nid)}
+              />
+            </Suspense>
           )}
 
           <button
@@ -643,21 +699,23 @@ export function App() {
       </div>
 
       {activeJewelNodeId !== null && (
-        <JewelSocketModal
-          nodeId={activeJewelNodeId}
-          currentJewel={
-            calc?.state?.jewels?.find((j) => j.nodeId === activeJewelNodeId) ?? null
-          }
-          jewelTemplates={jewelsMeta}
-          termMode={termMode}
-          loading={loading}
-          onClose={() => setActiveJewelNodeId(null)}
-          onSocket={(nid, rawText) =>
-            void handleMutate({ socketJewel: { nodeId: nid, rawText } })
-          }
-          onUnsocket={(nid) => void handleMutate({ unsocketJewel: { nodeId: nid } })}
-          onDeallocateNode={handleDeallocateJewelNode}
-        />
+        <Suspense fallback={null}>
+          <JewelSocketModal
+            nodeId={activeJewelNodeId}
+            currentJewel={
+              calc?.state?.jewels?.find((j) => j.nodeId === activeJewelNodeId) ?? null
+            }
+            jewelTemplates={jewelsMeta}
+            termMode={termMode}
+            loading={loading}
+            onClose={() => setActiveJewelNodeId(null)}
+            onSocket={(nid, rawText) =>
+              void handleMutate({ socketJewel: { nodeId: nid, rawText } })
+            }
+            onUnsocket={(nid) => void handleMutate({ unsocketJewel: { nodeId: nid } })}
+            onDeallocateNode={handleDeallocateJewelNode}
+          />
+        </Suspense>
       )}
 
       {/* 导入构筑弹窗 */}
@@ -781,30 +839,33 @@ export function App() {
         </div>
       )}
       {accountOpen && (
-        <AccountBindModal
-          status={accountStatus}
-          termMode={termMode}
-          onClose={() => setAccountOpen(false)}
-          onStatusChange={setAccountStatus}
-          onNotify={showNotice}
-          onImportedBuild={(next) => {
-            applyCalcResult(next, false);
-            const nodeCount = next.state?.tree.nodes.length ?? 0;
-            const skillCount = next.state?.skills.length ?? 0;
-            const itemCount = next.state?.items.filter((i) => i.id > 0).length ?? 0;
-            const label =
-              next.importMeta?.buildName || next.buildInfo.className || '官方角色';
-            showNotice(
-              'ok',
-              `已从官方角色同步「${label}」（天赋 ${nodeCount} 点 · 技能 ${skillCount} 组 · 装备 ${itemCount} 件）`
-            );
-            void recordHistoryEntry(next, 'poe_account', label);
-          }}
-        />
+        <Suspense fallback={null}>
+          <AccountBindModal
+            status={accountStatus}
+            termMode={termMode}
+            onClose={() => setAccountOpen(false)}
+            onStatusChange={setAccountStatus}
+            onNotify={showNotice}
+            onImportedBuild={(next) => {
+              applyCalcResult(next, false);
+              const nodeCount = next.state?.tree.nodes.length ?? 0;
+              const skillCount = next.state?.skills.length ?? 0;
+              const itemCount = next.state?.items.filter((i) => i.id > 0).length ?? 0;
+              const label =
+                next.importMeta?.buildName || next.buildInfo.className || '官方角色';
+              showNotice(
+                'ok',
+                `已从官方角色同步「${label}」（天赋 ${nodeCount} 点 · 技能 ${skillCount} 组 · 装备 ${itemCount} 件）`
+              );
+              void recordHistoryEntry(next, 'poe_account', label);
+            }}
+          />
+        </Suspense>
       )}
 
       {historyOpen && (
-        <BuildHistoryDrawer
+        <Suspense fallback={null}>
+          <BuildHistoryDrawer
           items={historyItems}
           activeId={activeHistoryId}
           canSaveCurrent={Boolean(xml && calc?.ok)}
@@ -871,6 +932,7 @@ export function App() {
             showNotice('ok', '已移除该历史记录');
           }}
         />
+        </Suspense>
       )}
     </div>
   );

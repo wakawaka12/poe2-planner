@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import Fastify from 'fastify';
+import { gzipSync } from 'node:zlib';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import {
   convertPobToBuildFile,
@@ -77,6 +78,42 @@ const BLANK_BUILD_XML = `<?xml version="1.0" encoding="UTF-8"?>
     <ItemSet id="1"/>
   </Items>
 </PathOfBuilding2>`;
+
+function createCachedJsonPayload(data: unknown, maxAgeSec = 86400) {
+  const rawBuf = Buffer.from(JSON.stringify(data), 'utf8');
+  const gzBuf = gzipSync(rawBuf, { level: 6 });
+  const etag = `"${createHash('sha1').update(rawBuf).digest('hex').slice(0, 16)}"`;
+  const cacheControl = `public, max-age=${maxAgeSec}, stale-while-revalidate=604800`;
+
+  return {
+    send(req: FastifyRequest, reply: FastifyReply) {
+      if (req.headers['if-none-match'] === etag) {
+        return reply
+          .status(304)
+          .header('ETag', etag)
+          .header('Cache-Control', cacheControl)
+          .header('Vary', 'Accept-Encoding')
+          .send();
+      }
+      const ae = String(req.headers['accept-encoding'] ?? '');
+      if (ae.includes('gzip')) {
+        return reply
+          .header('Content-Type', 'application/json; charset=utf-8')
+          .header('Content-Encoding', 'gzip')
+          .header('ETag', etag)
+          .header('Cache-Control', cacheControl)
+          .header('Vary', 'Accept-Encoding')
+          .send(gzBuf);
+      }
+      return reply
+        .header('Content-Type', 'application/json; charset=utf-8')
+        .header('ETag', etag)
+        .header('Cache-Control', cacheControl)
+        .header('Vary', 'Accept-Encoding')
+        .send(rawBuf);
+    }
+  };
+}
 
 function enrichSkillTextFields(
   target: {
@@ -319,6 +356,13 @@ async function main() {
     console.warn('[server] 获取宝石目录描述失败:', (err as Error).message);
   }
 
+  const treeMetaPayload = createCachedJsonPayload(treeMeta);
+  const gemsMetaPayload = createCachedJsonPayload({ gems: gemsMeta });
+  const jewelsMetaPayload = createCachedJsonPayload({ jewels: uniqueJewels });
+  const uniquesMetaPayload = createCachedJsonPayload({ uniques: uniqueItems });
+  const runesMetaPayload = createCachedJsonPayload({ runes: runesMeta });
+  const itemBasesPayload = createCachedJsonPayload({ ok: true, bases: itemModPool.bases });
+
   app.get('/api/health', async () => {
     const pingOk = await pobPool.ping();
     return {
@@ -330,17 +374,17 @@ async function main() {
     };
   });
 
-  app.get('/api/meta/tree', async () => treeMeta);
+  app.get('/api/meta/tree', (req, reply) => treeMetaPayload.send(req, reply));
 
-  app.get('/api/meta/gems', async () => ({ gems: gemsMeta }));
+  app.get('/api/meta/gems', (req, reply) => gemsMetaPayload.send(req, reply));
 
-  app.get('/api/meta/jewels', async () => ({ jewels: uniqueJewels }));
+  app.get('/api/meta/jewels', (req, reply) => jewelsMetaPayload.send(req, reply));
 
-  app.get('/api/meta/uniques', async () => ({ uniques: uniqueItems }));
+  app.get('/api/meta/uniques', (req, reply) => uniquesMetaPayload.send(req, reply));
 
-  app.get('/api/meta/runes', async () => ({ runes: runesMeta }));
+  app.get('/api/meta/runes', (req, reply) => runesMetaPayload.send(req, reply));
 
-  app.get('/api/meta/item-bases', async () => ({ ok: true, bases: itemModPool.bases }));
+  app.get('/api/meta/item-bases', (req, reply) => itemBasesPayload.send(req, reply));
 
   app.get<{ Querystring: { baseName?: string } }>('/api/meta/item-mods', async (req, reply) => {
     const baseName = req.query?.baseName?.trim();
@@ -354,22 +398,51 @@ async function main() {
     return pool;
   });
 
-  // 本地天赋树雪碧图集静态服务
-  app.get('/api/assets/tree-icons-active.png', async (_, reply) => {
-    const buf = await readFile(join(ASSETS_DIR, 'tree-icons-active.png'));
+  // 本地天赋树雪碧图集静态服务（优先 WebP，带内存缓存 + ETag + 长期强缓存）
+  const atlasCache = new Map<string, { buf: Buffer; etag: string }>();
+  const serveAtlasFile = async (
+    fileName: string,
+    contentType: string,
+    req: FastifyRequest,
+    reply: FastifyReply
+  ) => {
+    let entry = atlasCache.get(fileName);
+    if (!entry) {
+      try {
+        const buf = await readFile(join(ASSETS_DIR, fileName));
+        const etag = `"${createHash('sha1').update(buf).digest('hex').slice(0, 16)}"`;
+        entry = { buf, etag };
+        atlasCache.set(fileName, entry);
+      } catch {
+        return reply.status(404).send({ ok: false, error: `Asset not found: ${fileName}` });
+      }
+    }
+    if (req.headers['if-none-match'] === entry.etag) {
+      return reply
+        .status(304)
+        .header('ETag', entry.etag)
+        .header('Cache-Control', 'public, max-age=604800, immutable')
+        .send();
+    }
     return reply
-      .header('Content-Type', 'image/png')
-      .header('Cache-Control', 'public, max-age=86400')
-      .send(buf);
-  });
+      .header('Content-Type', contentType)
+      .header('ETag', entry.etag)
+      .header('Cache-Control', 'public, max-age=604800, immutable')
+      .send(entry.buf);
+  };
 
-  app.get('/api/assets/tree-icons-disabled.png', async (_, reply) => {
-    const buf = await readFile(join(ASSETS_DIR, 'tree-icons-disabled.png'));
-    return reply
-      .header('Content-Type', 'image/png')
-      .header('Cache-Control', 'public, max-age=86400')
-      .send(buf);
-  });
+  app.get('/api/assets/tree-icons-active.webp', (req, reply) =>
+    serveAtlasFile('tree-icons-active.webp', 'image/webp', req, reply)
+  );
+  app.get('/api/assets/tree-icons-disabled.webp', (req, reply) =>
+    serveAtlasFile('tree-icons-disabled.webp', 'image/webp', req, reply)
+  );
+  app.get('/api/assets/tree-icons-active.png', (req, reply) =>
+    serveAtlasFile('tree-icons-active.png', 'image/png', req, reply)
+  );
+  app.get('/api/assets/tree-icons-disabled.png', (req, reply) =>
+    serveAtlasFile('tree-icons-disabled.png', 'image/png', req, reply)
+  );
 
   // 官方 CDN 图标本地磁盘缓存代理（存放在 D: 盘 data/cache/icons，严格白名单防 SSRF）
   app.get<{ Querystring: { u?: string } }>('/api/assets/icon', async (req, reply) => {
@@ -419,11 +492,23 @@ async function main() {
     }
   });
 
+  let cachedSampleCalc: CalcResult | null = null;
+  let pendingSamplePromise: Promise<CalcResult> | null = null;
   app.get('/api/sample', async () => {
-    const rawXml = await readFile(SAMPLE_XML_PATH, 'utf8');
-    const xml = rawXml.replace('mainSocketGroup="9"', 'mainSocketGroup="5"');
-    const calc = await pobPool.inspectXml(xml);
-    return enrichCalcResult(calc, dictIndex);
+    if (cachedSampleCalc) return cachedSampleCalc;
+    if (!pendingSamplePromise) {
+      pendingSamplePromise = (async () => {
+        const rawXml = await readFile(SAMPLE_XML_PATH, 'utf8');
+        const xml = rawXml.replace('mainSocketGroup="9"', 'mainSocketGroup="5"');
+        const calc = await pobPool.inspectXml(xml);
+        const enriched = enrichCalcResult(calc, dictIndex);
+        if (enriched.ok) cachedSampleCalc = enriched;
+        return enriched;
+      })().finally(() => {
+        pendingSamplePromise = null;
+      });
+    }
+    return pendingSamplePromise;
   });
 
   app.get('/api/blank', async () => {

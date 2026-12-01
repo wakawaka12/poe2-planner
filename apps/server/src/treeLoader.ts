@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   ASCENDANCY_ZH_TW,
@@ -244,6 +244,19 @@ export async function loadTreeMeta(
     maxY = Math.max(...nodes.map((n) => n.y));
   }
 
+  let useWebpAtlas = false;
+  if (spriteIndex) {
+    try {
+      await Promise.all([
+        access(join(repoRoot, 'data', 'assets', 'tree-icons-active.webp')),
+        access(join(repoRoot, 'data', 'assets', 'tree-icons-disabled.webp'))
+      ]);
+      useWebpAtlas = true;
+    } catch {
+      useWebpAtlas = false;
+    }
+  }
+
   return {
     version: '0_5',
     bounds: { minX, maxX, minY, maxY },
@@ -252,8 +265,12 @@ export async function loadTreeMeta(
           iconAtlas: {
             tileSize: spriteIndex.tileSize,
             cols: spriteIndex.cols,
-            activeUrl: '/api/assets/tree-icons-active.png',
-            disabledUrl: '/api/assets/tree-icons-disabled.png'
+            activeUrl: useWebpAtlas
+              ? '/api/assets/tree-icons-active.webp'
+              : '/api/assets/tree-icons-active.png',
+            disabledUrl: useWebpAtlas
+              ? '/api/assets/tree-icons-disabled.webp'
+              : '/api/assets/tree-icons-disabled.png'
           }
         }
       : {}),
