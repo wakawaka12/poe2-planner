@@ -1,23 +1,31 @@
 import { useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronRight,
   Plus,
   Shield,
+  Sliders,
   Sparkles,
   Swords,
   Trash2
 } from 'lucide-react';
 import type {
+  ActiveSkillCalcDetails,
   BuildMutations,
   BuildState,
+  CalcResult,
   GemMetaItem,
+  ItemCompareResult,
   ParsedItemResult,
-  RuneMetaItem
+  RuneMetaItem,
+  SkillGroupState
 } from '@poe2-planner/shared';
-import { parseZhTwItemApi } from '../api';
+import { compareItemApi, parseZhTwItemApi } from '../api';
+import { ConfigTabPanel } from './ConfigTabPanel';
+import { ItemCompareCard } from './ItemCompareCard';
 import {
   EXTRA_SLOT_LABELS_ZH,
   getModKindBadgeClass,
@@ -35,14 +43,115 @@ import {
 } from '../utils/search';
 
 interface LeftPanelProps {
+  xml?: string;
+  calc?: CalcResult | null;
   buildState: BuildState | null;
   gemsMeta: GemMetaItem[];
   runesMeta: RuneMetaItem[];
   loading: boolean;
   termMode: TermScriptMode;
+  inspectedSkill?: { groupIndex: number; activeIndex: number } | null;
+  onInspectSkill?: (sel: { groupIndex: number; activeIndex: number } | null) => void;
   onMutate: (mutations: BuildMutations) => void;
   onOpenJewelSocket: (nodeId: number) => void;
   onOpenEquipmentWorkbench?: () => void;
+}
+
+function formatCompactSkillNum(n: number): string {
+  if (!Number.isFinite(n)) return '0';
+  if (Math.abs(n) >= 1_000_000) return `${(n / 1_000_000).toFixed(2)}M`;
+  if (Math.abs(n) >= 1_000) return `${(n / 1_000).toFixed(1)}K`;
+  if (Math.abs(n) >= 100) return Math.round(n).toLocaleString('en-US');
+  return n.toFixed(1).replace(/\.0$/, '');
+}
+
+function formatGroupSourceTag(source?: string): string | null {
+  if (!source) return null;
+  if (source.startsWith('Item:')) return '装备赋予';
+  if (source.startsWith('Tree:')) return '天赋赋予';
+  return '固有技能';
+}
+
+function pickDefaultActiveIndex(group: SkillGroupState): number {
+  const list = group.activeSkills ?? [];
+  if (list.length === 0) return 1;
+  const preferred = list.find((a) => a.activeIndex === (group.mainActiveSkill || 1));
+  if (preferred && (preferred.combinedDps > 0 || preferred.totalDps > 0 || list.length === 1)) {
+    return preferred.activeIndex;
+  }
+  const effDps = (a: ActiveSkillCalcDetails) =>
+    a.showAverage && a.totalDps > 0 ? a.totalDps : a.combinedDps || a.totalDps;
+  const highestDps = [...list].sort((a, b) => effDps(b) - effDps(a))[0];
+  return highestDps && (highestDps.combinedDps > 0 || highestDps.totalDps > 0)
+    ? highestDps.activeIndex
+    : (preferred?.activeIndex ?? list[0].activeIndex);
+}
+
+const DAMAGE_PARTS = [
+  { key: 'physical', label: '物理', color: '#D1D5DB' },
+  { key: 'fire', label: '火焰', color: '#F97316' },
+  { key: 'cold', label: '冰冷', color: '#38BDF8' },
+  { key: 'lightning', label: '闪电', color: '#FACC15' },
+  { key: 'chaos', label: '混沌', color: '#C084FC' }
+] as const;
+
+function getSkillPrimaryChipLabel(act: ActiveSkillCalcDetails): {
+  text: string;
+  toneClass: string;
+} {
+  if (act.showAverage && act.combinedDps > 0) {
+    return {
+      text: `单次 ${formatCompactSkillNum(act.combinedDps)}`,
+      toneClass: 'text-[#FFB800] border-[#4A3B14] bg-[#1F1A0E]'
+    };
+  }
+  const dps = act.combinedDps > 0 ? act.combinedDps : act.totalDps;
+  if (dps > 0) {
+    return {
+      text: `${formatCompactSkillNum(dps)} DPS`,
+      toneClass: 'text-[#FFB800] border-[#4A3B14] bg-[#1F1A0E]'
+    };
+  }
+  if (act.hitAverage > 0) {
+    return {
+      text: `${formatCompactSkillNum(act.hitAverage)} 均伤`,
+      toneClass: 'text-[#FFB800] border-[#4A3B14] bg-[#1F1A0E]'
+    };
+  }
+  if (act.spiritReserved > 0) {
+    return {
+      text: `精魂 -${Math.round(act.spiritReserved)}`,
+      toneClass: 'text-[#4FD1C5] border-[#1F4A46] bg-[#102422]'
+    };
+  }
+  if (act.spiritReservedPercent > 0) {
+    return {
+      text: `精魂 -${act.spiritReservedPercent.toFixed(0)}%`,
+      toneClass: 'text-[#4FD1C5] border-[#1F4A46] bg-[#102422]'
+    };
+  }
+  if (act.duration > 0) {
+    return {
+      text: `持续 ${act.duration.toFixed(1)}s`,
+      toneClass: 'text-[#A8D5BA] border-[#283B2F] bg-[#131C16]'
+    };
+  }
+  if (act.cooldown > 0) {
+    return {
+      text: `冷却 ${act.cooldown.toFixed(1)}s`,
+      toneClass: 'text-[#A8D5BA] border-[#283B2F] bg-[#131C16]'
+    };
+  }
+  if (act.aoeRadiusMetres > 0) {
+    return {
+      text: `范围 ${act.aoeRadiusMetres.toFixed(1)}m`,
+      toneClass: 'text-[#A8D5BA] border-[#283B2F] bg-[#131C16]'
+    };
+  }
+  return {
+    text: '已激活',
+    toneClass: 'text-[#8E9587] border-[#252922] bg-[#171A15]'
+  };
 }
 
 const SAMPLE_ZHTW_RING = `物品種類: 戒指
@@ -58,23 +167,30 @@ const SAMPLE_ZHTW_RING = `物品種類: 戒指
 +42% 火焰抗性`;
 
 export function LeftPanel({
+  xml,
+  calc,
   buildState,
   gemsMeta,
   runesMeta,
   loading,
   termMode,
+  inspectedSkill,
+  onInspectSkill,
   onMutate,
   onOpenJewelSocket,
   onOpenEquipmentWorkbench
 }: LeftPanelProps) {
-  const [tab, setTab] = useState<'skills' | 'items'>('skills');
+  const [tab, setTab] = useState<'skills' | 'items' | 'config'>('skills');
 
-  // 技能搜索添加状态
+  // 技能搜索与详情展开状态
   const [addingToGroup, setAddingToGroup] = useState<number | null>(null);
   const [gemQuery, setGemQuery] = useState('');
   const [newGroupQuery, setNewGroupQuery] = useState('');
+  const [expandedSkillGroups, setExpandedSkillGroups] = useState<Record<number, boolean>>({});
+  const [selectedActiveByGroup, setSelectedActiveByGroup] = useState<Record<number, number>>({});
+  const [expandedGems, setExpandedGems] = useState<Record<string, boolean>>({});
 
-  // 装备粘贴解析与符文编辑状态
+  // 装备粘贴解析、对比与符文编辑状态
   const [selectedSlot, setSelectedSlot] = useState<string>('Ring 2');
   const [expandedSlot, setExpandedSlot] = useState<string | null>(null);
   const [editingRunePicker, setEditingRunePicker] = useState<{
@@ -87,6 +203,12 @@ export function LeftPanel({
   const [parsing, setParsing] = useState(false);
   const [parsedPreview, setParsedPreview] = useState<ParsedItemResult | null>(null);
   const [parseError, setParseError] = useState<string>('');
+  const [comparing, setComparing] = useState(false);
+  const [compareResult, setCompareResult] = useState<{
+    title: string;
+    rawText: string;
+    result: ItemCompareResult;
+  } | null>(null);
 
   const filteredGems = useMemo(() => {
     const terms = expandCnQueryToTerms(gemQuery);
@@ -133,6 +255,7 @@ export function LeftPanel({
 
   const handleEquipParsed = () => {
     if (!parsedPreview) return;
+    setCompareResult(null);
     onMutate({
       equipItem: {
         slotName: selectedSlot || undefined,
@@ -141,35 +264,82 @@ export function LeftPanel({
     });
   };
 
+  const handleCompareParsed = async () => {
+    if (!parsedPreview || !xml) return;
+    setComparing(true);
+    setParseError('');
+    try {
+      const res = await compareItemApi(
+        xml,
+        parsedPreview.englishItemText,
+        selectedSlot || undefined
+      );
+      if (!res.ok) {
+        setParseError(res.error || '装备对比计算失败');
+      } else {
+        setCompareResult({
+          title:
+            formatTerm(parsedPreview.nameZhTw || parsedPreview.baseNameZhTw, termMode) ||
+            parsedPreview.baseNameEn,
+          rawText: parsedPreview.englishItemText,
+          result: res
+        });
+      }
+    } catch (err) {
+      setParseError((err as Error).message);
+    } finally {
+      setComparing(false);
+    }
+  };
+
   return (
     <aside className="w-[340px] shrink-0 bg-[#111310] border-r border-[#252922] flex flex-col h-full overflow-hidden">
       {/* Tab 切换栏 */}
-      <div className="grid grid-cols-2 border-b border-[#252922] shrink-0">
+      <div className="grid grid-cols-3 border-b border-[#252922] shrink-0">
         <button
           type="button"
           onClick={() => setTab('skills')}
-          className={`py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 border-r border-[#252922] cursor-pointer ${
+          className={`py-2.5 text-[11px] font-medium flex items-center justify-center gap-1 border-r border-[#252922] cursor-pointer ${
             tab === 'skills'
               ? 'bg-[#171A15] text-[#FFB800] border-b-2 border-b-[#FFB800]'
               : 'bg-[#111310] text-[#8E9587] hover:text-[#E6E8E3]'
           }`}
         >
           <Sparkles className="w-3.5 h-3.5" />
-          技能与精魂 ({buildState?.skills.length ?? 0})
+          技能 ({buildState?.skills.length ?? 0})
         </button>
         <button
           type="button"
           onClick={() => setTab('items')}
-          className={`py-2.5 text-xs font-medium flex items-center justify-center gap-1.5 cursor-pointer ${
+          className={`py-2.5 text-[11px] font-medium flex items-center justify-center gap-1 border-r border-[#252922] cursor-pointer ${
             tab === 'items'
               ? 'bg-[#171A15] text-[#FFB800] border-b-2 border-b-[#FFB800]'
               : 'bg-[#111310] text-[#8E9587] hover:text-[#E6E8E3]'
           }`}
         >
           <Shield className="w-3.5 h-3.5" />
-          装备粘贴 ({buildState?.items.filter((i) => i.id > 0).length ?? 0})
+          装备 ({buildState?.items.filter((i) => i.id > 0).length ?? 0})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('config')}
+          className={`py-2.5 text-[11px] font-medium flex items-center justify-center gap-1 cursor-pointer ${
+            tab === 'config'
+              ? 'bg-[#171A15] text-[#FFB800] border-b-2 border-b-[#FFB800]'
+              : 'bg-[#111310] text-[#8E9587] hover:text-[#E6E8E3]'
+          }`}
+        >
+          <Sliders className="w-3.5 h-3.5" />
+          配置
         </button>
       </div>
+
+      {/* 配置 Tab */}
+      {tab === 'config' && (
+        <div className="flex-1 overflow-y-auto p-3">
+          <ConfigTabPanel config={buildState?.config} loading={loading} onMutate={onMutate} />
+        </div>
+      )}
 
       {/* 技能 Tab */}
       {tab === 'skills' && (
@@ -191,24 +361,32 @@ export function LeftPanel({
                     key={g.refName}
                     type="button"
                     disabled={loading}
+                    title={g.descriptionZhTw ? formatTerm(g.descriptionZhTw, termMode) : undefined}
                     onClick={() => {
                       setNewGroupQuery('');
                       onMutate({ addSkillGroup: { gemNameSpec: g.refName } });
                     }}
-                    className="w-full px-2 py-1.5 text-left text-xs hover:bg-[#171A15] flex items-center justify-between gap-2 cursor-pointer"
+                    className="w-full px-2 py-1.5 text-left text-xs hover:bg-[#171A15] cursor-pointer space-y-0.5"
                   >
-                    <span className="flex items-center gap-1.5 min-w-0 text-[#E6E8E3]">
-                      {toProxiedIconUrl(g.icon) && (
-                        <img
-                          src={toProxiedIconUrl(g.icon)}
-                          alt=""
-                          loading="lazy"
-                          className="w-4 h-4 object-contain shrink-0"
-                        />
-                      )}
-                      <span className="truncate">{formatTerm(g.nameZhTw, termMode)}</span>
-                    </span>
-                    <span className="text-[10px] text-[#8E9587] shrink-0">{g.refName}</span>
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 min-w-0 text-[#E6E8E3]">
+                        {toProxiedIconUrl(g.icon) && (
+                          <img
+                            src={toProxiedIconUrl(g.icon)}
+                            alt=""
+                            loading="lazy"
+                            className="w-4 h-4 object-contain shrink-0"
+                          />
+                        )}
+                        <span className="truncate">{formatTerm(g.nameZhTw, termMode)}</span>
+                      </span>
+                      <span className="text-[10px] text-[#8E9587] shrink-0">{g.refName}</span>
+                    </div>
+                    {g.descriptionZhTw && (
+                      <div className="text-[10px] text-[#7D8577] line-clamp-2 leading-snug pl-5">
+                        {formatTerm(g.descriptionZhTw, termMode)}
+                      </div>
+                    )}
                   </button>
                 ))}
               </div>
@@ -222,6 +400,14 @@ export function LeftPanel({
           ) : (
             buildState.skills.map((group) => {
               const isMain = buildState.mainSocketGroup === group.index;
+              const sourceTag = formatGroupSourceTag(group.source);
+              const activeList = group.activeSkills ?? [];
+              const isDetailsOpen = !!expandedSkillGroups[group.index];
+              const chosenActiveIdx =
+                selectedActiveByGroup[group.index] ?? pickDefaultActiveIndex(group);
+              const selectedAct =
+                activeList.find((a) => a.activeIndex === chosenActiveIdx) ?? activeList[0] ?? null;
+
               return (
                 <div
                   key={group.index}
@@ -232,7 +418,7 @@ export function LeftPanel({
                   }`}
                 >
                   <div className="px-2.5 py-2 border-b border-[#252922] flex items-center justify-between gap-2 bg-[#171A15]">
-                    <div className="flex items-center gap-2 min-w-0">
+                    <div className="flex items-center gap-1.5 min-w-0">
                       <input
                         type="checkbox"
                         checked={group.enabled}
@@ -245,16 +431,21 @@ export function LeftPanel({
                             }
                           })
                         }
-                        className="accent-[#FFB800]"
+                        className="accent-[#FFB800] shrink-0"
                       />
                       <span className="text-xs font-medium text-[#E6E8E3] truncate">
                         {formatTerm(group.gems[0]?.nameZhTw, termMode) ||
                           group.gems[0]?.nameSpec ||
                           `技能组 #${group.index}`}
                       </span>
+                      {sourceTag && (
+                        <span className="text-[9px] px-1 py-0.5 border border-[#323A2E] text-[#8E9587] bg-[#111310] shrink-0">
+                          {sourceTag}
+                        </span>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       {isMain ? (
                         <span className="text-[10px] px-1.5 py-0.5 bg-[#FFB800] text-[#0B0C0A] font-semibold">
                           主力计算
@@ -267,6 +458,30 @@ export function LeftPanel({
                           className="text-[10px] px-1.5 py-0.5 border border-[#363C31] text-[#8E9587] hover:text-[#FFB800] hover:border-[#FFB800] cursor-pointer"
                         >
                           设为主力
+                        </button>
+                      )}
+                      {activeList.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExpandedSkillGroups((prev) => ({
+                              ...prev,
+                              [group.index]: !prev[group.index]
+                            }))
+                          }
+                          title="展开/收起技能详情"
+                          className={`px-1.5 py-0.5 text-[10px] border flex items-center gap-0.5 cursor-pointer ${
+                            isDetailsOpen
+                              ? 'border-[#FFB800] text-[#FFB800] bg-[#1F1A0E]'
+                              : 'border-[#252922] text-[#8E9587] hover:text-[#E6E8E3] hover:border-[#363C31]'
+                          }`}
+                        >
+                          <span>详情</span>
+                          {isDetailsOpen ? (
+                            <ChevronDown className="w-3 h-3" />
+                          ) : (
+                            <ChevronRight className="w-3 h-3" />
+                          )}
                         </button>
                       )}
                       <button
@@ -284,6 +499,416 @@ export function LeftPanel({
                     </div>
                   </div>
 
+                  {/* 实时数值摘要条：所有技能组直接可见 */}
+                  {!group.enabled ? (
+                    <div className="px-2.5 py-1 border-b border-[#1D211A] bg-[#111310] text-[10px] text-[#5A6055]">
+                      已停用（勾选左侧复选框以启用计算）
+                    </div>
+                  ) : activeList.length > 0 ? (
+                    <div className="px-2 py-1.5 border-b border-[#1D211A] bg-[#111310] flex flex-wrap items-center gap-1">
+                      {activeList.map((act) => {
+                        const chip = getSkillPrimaryChipLabel(act);
+                        const isInspectedChip =
+                          inspectedSkill?.groupIndex === group.index &&
+                          inspectedSkill?.activeIndex === act.activeIndex;
+                        const actLabel = formatTerm(act.nameZhTw, termMode) || act.name;
+                        const showName =
+                          activeList.length > 1 ||
+                          act.name !== group.gems[0]?.nameSpec;
+                        return (
+                          <button
+                            key={act.activeIndex}
+                            type="button"
+                            onClick={() => {
+                              setExpandedSkillGroups((prev) => ({
+                                ...prev,
+                                [group.index]: true
+                              }));
+                              setSelectedActiveByGroup((prev) => ({
+                                ...prev,
+                                [group.index]: act.activeIndex
+                              }));
+                              onInspectSkill?.({
+                                groupIndex: group.index,
+                                activeIndex: act.activeIndex
+                              });
+                            }}
+                            title="点击展开详情并在右侧属性面板详览"
+                            className={`px-1.5 py-0.5 text-[10px] border flex items-center gap-1 cursor-pointer transition-colors ${
+                              isInspectedChip
+                                ? 'border-[#FFB800] ring-1 ring-[#FFB800]/40 bg-[#221D10] text-[#FFB800]'
+                                : `${chip.toneClass} hover:border-[#5E6758]`
+                            }`}
+                          >
+                            {showName && (
+                              <span className="text-[#E6E8E3] truncate max-w-[96px]">
+                                {actLabel}
+                              </span>
+                            )}
+                            <span className="font-medium">{chip.text}</span>
+                            {activeList.length === 1 && act.speed > 0 && (
+                              <span className="text-[#8E9587]">
+                                · {act.speed.toFixed(2)}/s
+                              </span>
+                            )}
+                            {activeList.length === 1 && act.manaCost > 0 && (
+                              <span className="text-[#60A5FA]">
+                                · 魔力 {Math.round(act.manaCost)}
+                              </span>
+                            )}
+                            {activeList.length === 1 && act.lifeCost > 0 && (
+                              <span className="text-[#F87171]">
+                                · 生命 {Math.round(act.lifeCost)}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : null}
+
+                  {/* 可展开完整计算详情抽屉 */}
+                  {isDetailsOpen && selectedAct && (
+                    <div className="p-2.5 border-b border-[#252922] bg-[#0E100D] space-y-2 text-[11px]">
+                      {activeList.length > 1 && (
+                        <div className="flex flex-wrap gap-1 pb-1.5 border-b border-[#1D211A]">
+                          {activeList.map((act) => {
+                            const activeTab = act.activeIndex === selectedAct.activeIndex;
+                            return (
+                              <button
+                                key={act.activeIndex}
+                                type="button"
+                                onClick={() => {
+                                  setSelectedActiveByGroup((prev) => ({
+                                    ...prev,
+                                    [group.index]: act.activeIndex
+                                  }));
+                                  onInspectSkill?.({
+                                    groupIndex: group.index,
+                                    activeIndex: act.activeIndex
+                                  });
+                                }}
+                                className={`px-2 py-0.5 text-[10px] border cursor-pointer ${
+                                  activeTab
+                                    ? 'bg-[#FFB800] text-[#0B0C0A] border-[#FFB800] font-semibold'
+                                    : 'bg-[#171A15] text-[#8E9587] border-[#252922] hover:text-[#E6E8E3]'
+                                }`}
+                              >
+                                {formatTerm(act.nameZhTw, termMode) || act.name}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {selectedAct.triggeredBy && (
+                        <div className="px-2 py-1 bg-[#181622] border border-[#3A3152] text-[10px] text-[#C4B5FD]">
+                          由「
+                          {formatTerm(selectedAct.triggeredByZhTw, termMode) ||
+                            selectedAct.triggeredBy}
+                          」触发
+                        </div>
+                      )}
+
+                      {(selectedAct.descriptionZhTw ||
+                        selectedAct.description ||
+                        (selectedAct.tagsZhTw?.length ?? 0) > 0 ||
+                        (selectedAct.statLinesZhTw?.length ?? 0) > 0) && (
+                        <div className="p-2 bg-[#121511] border border-[#22271E] space-y-1.5">
+                          {(selectedAct.tagsZhTw?.length ?? 0) > 0 && (
+                            <div className="flex flex-wrap gap-1">
+                              {selectedAct.tagsZhTw!.map((tg, idx) => (
+                                <span
+                                  key={`${tg}-${idx}`}
+                                  className="text-[9px] px-1.5 py-0.5 bg-[#171B15] border border-[#2A3026] text-[#9EA697]"
+                                >
+                                  {formatTerm(tg, termMode)}
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          {(selectedAct.descriptionZhTw || selectedAct.description) && (
+                            <div className="text-[11px] leading-relaxed text-[#C8CEC2]">
+                              {formatTerm(
+                                selectedAct.descriptionZhTw || selectedAct.description,
+                                termMode
+                              )}
+                            </div>
+                          )}
+                          {(selectedAct.statLinesZhTw ?? selectedAct.statLines ?? []).length >
+                            0 && (
+                            <div className="pt-1 border-t border-[#1D211A] space-y-0.5 text-[10px] text-[#93C5FD]">
+                              {(
+                                selectedAct.statLinesZhTw ??
+                                selectedAct.statLines ??
+                                []
+                              ).map((line, idx) => (
+                                <div key={idx}>{formatTerm(line, termMode)}</div>
+                              ))}
+                            </div>
+                          )}
+                          {(selectedAct.qualityStatLinesZhTw ??
+                            selectedAct.qualityStatLines ??
+                            []).length > 0 && (
+                            <div className="pt-1 border-t border-[#1D211A] space-y-0.5 text-[10px] text-[#4FD1C5]">
+                              {(
+                                selectedAct.qualityStatLinesZhTw ??
+                                selectedAct.qualityStatLines ??
+                                []
+                              ).map((line, idx) => (
+                                <div key={idx}>品质加成：{formatTerm(line, termMode)}</div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 核心战斗与DPS参数 */}
+                      {(selectedAct.combinedDps > 0 ||
+                        selectedAct.totalDps > 0 ||
+                        selectedAct.hitAverage > 0) && (
+                        <div className="grid grid-cols-2 gap-x-2.5 gap-y-1">
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">
+                              {selectedAct.showAverage ? '单次平均伤害' : '综合 DPS'}
+                            </span>
+                            <span className="text-[#FFB800] font-semibold">
+                              {Math.round(selectedAct.combinedDps).toLocaleString('en-US')}
+                            </span>
+                          </div>
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">击中 DPS</span>
+                            <span className="text-[#E6E8E3]">
+                              {Math.round(selectedAct.totalDps).toLocaleString('en-US')}
+                            </span>
+                          </div>
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">单次均伤</span>
+                            <span className="text-[#E6E8E3]">
+                              {formatCompactSkillNum(selectedAct.hitAverage)}
+                            </span>
+                          </div>
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">
+                              {selectedAct.triggeredBy
+                                ? '触发频率'
+                                : selectedAct.isAttack
+                                  ? '攻击速度'
+                                  : '施法速度'}
+                            </span>
+                            <span className="text-[#E6E8E3]">
+                              {selectedAct.speed.toFixed(2)}/s
+                            </span>
+                          </div>
+                          <div className="flex justify-between gap-1 border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587] whitespace-nowrap shrink-0">
+                              暴击/倍率
+                            </span>
+                            <span className="text-[#E6E8E3] whitespace-nowrap">
+                              {selectedAct.critChance.toFixed(1)}% ·{' '}
+                              {Math.round(selectedAct.critMultiplier * 100)}%
+                            </span>
+                          </div>
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">命中率</span>
+                            <span className="text-[#E6E8E3]">
+                              {selectedAct.hitChance.toFixed(0)}%
+                            </span>
+                          </div>
+                          {selectedAct.totalDotDps > 0 && (
+                            <div className="col-span-2 flex justify-between border-b border-[#191D16] py-0.5">
+                              <span className="text-[#8E9587]">异常持续总 DPS</span>
+                              <span className="text-[#FB923C]">
+                                {Math.round(selectedAct.totalDotDps).toLocaleString('en-US')}
+                              </span>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* 伤害属性占比条 */}
+                      {selectedAct.damageBreakdown &&
+                        (() => {
+                          const bd = selectedAct.damageBreakdown;
+                          const entries = DAMAGE_PARTS.map((p) => ({
+                            ...p,
+                            val: bd[p.key]
+                          })).filter((e) => e.val > 0);
+                          const total = entries.reduce((acc, e) => acc + e.val, 0);
+                          if (total <= 0) return null;
+                          return (
+                            <div className="space-y-1 pt-0.5">
+                              <div className="h-1.5 w-full bg-[#171A15] flex overflow-hidden">
+                                {entries.map((e) => (
+                                  <div
+                                    key={e.key}
+                                    style={{
+                                      width: `${(e.val / total) * 100}%`,
+                                      backgroundColor: e.color
+                                    }}
+                                  />
+                                ))}
+                              </div>
+                              <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
+                                {entries.map((e) => (
+                                  <span key={e.key} style={{ color: e.color }}>
+                                    {e.label} {formatCompactSkillNum(e.val)} (
+                                    {Math.round((e.val / total) * 100)}%)
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          );
+                        })()}
+
+                      {/* 消耗、保留与机制参数 */}
+                      <div className="grid grid-cols-2 gap-x-2.5 gap-y-1">
+                        {selectedAct.manaCost > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">魔力消耗</span>
+                            <span className="text-[#60A5FA]">
+                              {Math.round(selectedAct.manaCost)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.lifeCost > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">生命消耗</span>
+                            <span className="text-[#F87171]">
+                              {Math.round(selectedAct.lifeCost)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.esCost > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">护盾消耗</span>
+                            <span className="text-[#93C5FD]">
+                              {Math.round(selectedAct.esCost)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.spiritReserved > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">精魂保留</span>
+                            <span className="text-[#4FD1C5]">
+                              {Math.round(selectedAct.spiritReserved)}
+                              {selectedAct.spiritReservedPercent > 0
+                                ? ` (${selectedAct.spiritReservedPercent.toFixed(0)}%)`
+                                : ''}
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.manaReserved > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">魔力保留</span>
+                            <span className="text-[#60A5FA]">
+                              {Math.round(selectedAct.manaReserved)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.cooldown > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">冷却时间</span>
+                            <span className="text-[#E6E8E3]">
+                              {selectedAct.cooldown.toFixed(2)}s
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.duration > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">持续时间</span>
+                            <span className="text-[#E6E8E3]">
+                              {selectedAct.duration.toFixed(2)}s
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.aoeRadiusMetres > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">效果范围</span>
+                            <span className="text-[#E6E8E3]">
+                              {selectedAct.aoeRadiusMetres.toFixed(1)}m
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.projectileCount > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">投射物数量</span>
+                            <span className="text-[#E6E8E3]">
+                              {Math.round(selectedAct.projectileCount)}
+                            </span>
+                          </div>
+                        )}
+                        {selectedAct.curseDelay > 0 && (
+                          <div className="flex justify-between border-b border-[#191D16] py-0.5">
+                            <span className="text-[#8E9587]">诅咒延迟</span>
+                            <span className="text-[#E6E8E3]">
+                              {selectedAct.curseDelay.toFixed(2)}s
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* 生效辅助列表 */}
+                      {selectedAct.supportNames.length > 0 && (
+                        <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                          <span className="text-[10px] text-[#8E9587] mr-0.5">
+                            生效辅助 ({selectedAct.supportNames.length}):
+                          </span>
+                          {selectedAct.supportNames.map((supEn, i) => {
+                            const supLabel =
+                              formatTerm(selectedAct.supportNamesZhTw?.[i], termMode) || supEn;
+                            return (
+                              <span
+                                key={`${supEn}-${i}`}
+                                className="px-1.5 py-0.5 text-[10px] bg-[#141A15] border border-[#263529] text-[#A8D5BA]"
+                              >
+                                {supLabel}
+                              </span>
+                            );
+                          })}
+                        </div>
+                      )}
+
+                      {/* 快捷交互按钮 */}
+                      <div className="flex items-center gap-1.5 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onInspectSkill?.({
+                              groupIndex: group.index,
+                              activeIndex: selectedAct.activeIndex
+                            })
+                          }
+                          className={`flex-1 py-1 text-[10px] border cursor-pointer ${
+                            inspectedSkill?.groupIndex === group.index &&
+                            inspectedSkill?.activeIndex === selectedAct.activeIndex
+                              ? 'border-[#FFB800] text-[#FFB800] bg-[#221D10]'
+                              : 'border-[#252922] text-[#E6E8E3] bg-[#171A15] hover:border-[#FFB800]'
+                          }`}
+                        >
+                          右侧面板详览
+                        </button>
+                        {!(isMain && (group.mainActiveSkill || 1) === selectedAct.activeIndex) && (
+                          <button
+                            type="button"
+                            disabled={loading}
+                            onClick={() =>
+                              onMutate({
+                                mainActiveSkill: {
+                                  groupIndex: group.index,
+                                  activeIndex: selectedAct.activeIndex
+                                }
+                              })
+                            }
+                            className="px-2.5 py-1 text-[10px] border border-[#363C31] text-[#8E9587] hover:text-[#FFB800] hover:border-[#FFB800] cursor-pointer"
+                          >
+                            设为主力技能
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
                   {/* 向当前技能组添加宝石下拉框 */}
                   {addingToGroup === group.index && (
                     <div className="p-2 border-b border-[#252922] bg-[#0B0C0A]">
@@ -300,6 +925,7 @@ export function LeftPanel({
                             key={g.refName}
                             type="button"
                             disabled={loading}
+                            title={g.descriptionZhTw ? formatTerm(g.descriptionZhTw, termMode) : undefined}
                             onClick={() => {
                               setAddingToGroup(null);
                               setGemQuery('');
@@ -312,28 +938,35 @@ export function LeftPanel({
                                 }
                               });
                             }}
-                            className="w-full px-2 py-1 text-left text-xs hover:bg-[#171A15] flex items-center justify-between gap-2 cursor-pointer"
+                            className="w-full px-2 py-1 text-left text-xs hover:bg-[#171A15] cursor-pointer space-y-0.5"
                           >
-                            <span
-                              className={`flex items-center gap-1.5 min-w-0 ${
-                                g.isSupport ? 'text-[#00E676]' : 'text-[#FFB800]'
-                              }`}
-                            >
-                              {toProxiedIconUrl(g.icon) && (
-                                <img
-                                  src={toProxiedIconUrl(g.icon)}
-                                  alt=""
-                                  loading="lazy"
-                                  className="w-4 h-4 object-contain shrink-0"
-                                />
-                              )}
-                              <span className="truncate">
-                                {formatTerm(g.nameZhTw, termMode)}
+                            <div className="flex items-center justify-between gap-2">
+                              <span
+                                className={`flex items-center gap-1.5 min-w-0 ${
+                                  g.isSupport ? 'text-[#00E676]' : 'text-[#FFB800]'
+                                }`}
+                              >
+                                {toProxiedIconUrl(g.icon) && (
+                                  <img
+                                    src={toProxiedIconUrl(g.icon)}
+                                    alt=""
+                                    loading="lazy"
+                                    className="w-4 h-4 object-contain shrink-0"
+                                  />
+                                )}
+                                <span className="truncate">
+                                  {formatTerm(g.nameZhTw, termMode)}
+                                </span>
                               </span>
-                            </span>
-                            <span className="text-[10px] text-[#8E9587] shrink-0">
-                              {g.refName}
-                            </span>
+                              <span className="text-[10px] text-[#8E9587] shrink-0">
+                                {g.refName}
+                              </span>
+                            </div>
+                            {g.descriptionZhTw && (
+                              <div className="text-[10px] text-[#7D8577] line-clamp-2 leading-snug pl-5">
+                                {formatTerm(g.descriptionZhTw, termMode)}
+                              </div>
+                            )}
                           </button>
                         ))}
                       </div>
@@ -342,97 +975,181 @@ export function LeftPanel({
 
                   {/* 宝石列表 */}
                   <div className="divide-y divide-[#1D211A]">
-                    {group.gems.map((gem) => (
-                      <div
-                        key={`${group.index}-${gem.index}`}
-                        className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs"
-                      >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={gem.enabled}
-                            disabled={loading}
-                            onChange={(e) =>
-                              onMutate({
-                                toggleGem: {
-                                  groupIndex: group.index,
-                                  gemIndex: gem.index,
-                                  enabled: e.target.checked
-                                }
-                              })
-                            }
-                            className="accent-[#00E676]"
-                          />
-                          {toProxiedIconUrl(gem.icon) && (
-                            <img
-                              src={toProxiedIconUrl(gem.icon)}
-                              alt=""
-                              loading="lazy"
-                              className="w-5 h-5 object-contain bg-[#0B0C0A] border border-[#252922] p-0.5 shrink-0"
-                            />
-                          )}
-                          <div className="min-w-0">
-                            <div
-                              className={`truncate ${
-                                !gem.enabled
-                                  ? 'text-[#5A6055] line-through'
-                                  : gem.isSupport
-                                    ? 'text-[#A8D5BA]'
-                                    : 'text-[#E6E8E3] font-medium'
-                              }`}
-                            >
-                              {formatTerm(gem.nameZhTw, termMode) || gem.nameSpec}
-                            </div>
-                            {gem.nameZhTw && gem.nameZhTw !== gem.nameSpec && (
-                              <div className="text-[10px] text-[#5A6055] truncate">
-                                {gem.nameSpec}
-                              </div>
-                            )}
-                          </div>
-                        </div>
+                    {group.gems.map((gem) => {
+                      const gemKey = `${group.index}-${gem.index}`;
+                      const hasGemDesc = Boolean(
+                        gem.descriptionZhTw ||
+                          gem.description ||
+                          (gem.statLinesZhTw?.length ?? 0) > 0 ||
+                          (gem.statLines?.length ?? 0) > 0
+                      );
+                      const isGemExpanded = !!expandedGems[gemKey];
 
-                        <div className="flex items-center gap-1 shrink-0 text-[11px]">
-                          <span className="text-[#5A6055]">Lv</span>
-                          <input
-                            type="number"
-                            min={1}
-                            max={40}
-                            defaultValue={gem.level}
-                            key={`lv-${group.index}-${gem.index}-${gem.level}`}
-                            disabled={loading}
-                            onBlur={(e) => {
-                              const lv = Math.max(1, Math.min(40, Number(e.target.value) || 1));
-                              if (lv !== gem.level) {
-                                onMutate({
-                                  updateGem: {
-                                    groupIndex: group.index,
-                                    gemIndex: gem.index,
-                                    level: lv
-                                  }
-                                });
-                              }
-                            }}
-                            className="w-10 bg-[#0B0C0A] border border-[#252922] text-center py-0.5 text-[#E6E8E3] focus:outline-none focus:border-[#FFB800]"
-                          />
-                          <button
-                            type="button"
-                            disabled={loading}
-                            onClick={() =>
-                              onMutate({
-                                removeGem: {
-                                  groupIndex: group.index,
-                                  gemIndex: gem.index
+                      return (
+                        <div key={gemKey}>
+                          <div className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+                            <div className="flex items-center gap-2 min-w-0 flex-1">
+                              <input
+                                type="checkbox"
+                                checked={gem.enabled}
+                                disabled={loading}
+                                onChange={(e) =>
+                                  onMutate({
+                                    toggleGem: {
+                                      groupIndex: group.index,
+                                      gemIndex: gem.index,
+                                      enabled: e.target.checked
+                                    }
+                                  })
                                 }
-                              })
-                            }
-                            title="移除宝石"
-                            className="p-0.5 text-[#5A6055] hover:text-[#FF3B30] cursor-pointer"
-                          >
-                            <Trash2 className="w-3 h-3" />
-                          </button>
+                                className="accent-[#00E676] shrink-0"
+                              />
+                              <button
+                                type="button"
+                                disabled={!hasGemDesc}
+                                onClick={() => {
+                                  if (!hasGemDesc) return;
+                                  setExpandedGems((prev) => ({
+                                    ...prev,
+                                    [gemKey]: !prev[gemKey]
+                                  }));
+                                }}
+                                title={hasGemDesc ? '点击查看宝石说明与词条' : undefined}
+                                className={`flex items-center gap-2 min-w-0 flex-1 text-left ${
+                                  hasGemDesc ? 'cursor-pointer hover:opacity-90' : 'cursor-default'
+                                }`}
+                              >
+                                {toProxiedIconUrl(gem.icon) && (
+                                  <img
+                                    src={toProxiedIconUrl(gem.icon)}
+                                    alt=""
+                                    loading="lazy"
+                                    className="w-5 h-5 object-contain bg-[#0B0C0A] border border-[#252922] p-0.5 shrink-0"
+                                  />
+                                )}
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1 min-w-0">
+                                    <span
+                                      className={`truncate ${
+                                        !gem.enabled
+                                          ? 'text-[#5A6055] line-through'
+                                          : gem.isSupport
+                                            ? 'text-[#A8D5BA]'
+                                            : 'text-[#E6E8E3] font-medium'
+                                      }`}
+                                    >
+                                      {formatTerm(gem.nameZhTw, termMode) || gem.nameSpec}
+                                    </span>
+                                    {gem.quality > 0 && (
+                                      <span className="text-[9px] px-1 bg-[#131C22] border border-[#233947] text-[#38BDF8] shrink-0">
+                                        Q{gem.quality}%
+                                      </span>
+                                    )}
+                                    {hasGemDesc &&
+                                      (isGemExpanded ? (
+                                        <ChevronDown className="w-3 h-3 text-[#FFB800] shrink-0" />
+                                      ) : (
+                                        <ChevronRight className="w-3 h-3 text-[#5A6055] shrink-0" />
+                                      ))}
+                                  </div>
+                                  {gem.nameZhTw && gem.nameZhTw !== gem.nameSpec && (
+                                    <div className="text-[10px] text-[#5A6055] truncate">
+                                      {gem.nameSpec}
+                                    </div>
+                                  )}
+                                </div>
+                              </button>
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0 text-[11px]">
+                              <span className="text-[#5A6055]">Lv</span>
+                              <input
+                                type="number"
+                                min={1}
+                                max={40}
+                                defaultValue={gem.level}
+                                key={`lv-${group.index}-${gem.index}-${gem.level}`}
+                                disabled={loading}
+                                onBlur={(e) => {
+                                  const lv = Math.max(1, Math.min(40, Number(e.target.value) || 1));
+                                  if (lv !== gem.level) {
+                                    onMutate({
+                                      updateGem: {
+                                        groupIndex: group.index,
+                                        gemIndex: gem.index,
+                                        level: lv
+                                      }
+                                    });
+                                  }
+                                }}
+                                className="w-10 bg-[#0B0C0A] border border-[#252922] text-center py-0.5 text-[#E6E8E3] focus:outline-none focus:border-[#FFB800]"
+                              />
+                              {group.source && gem.index === 1 ? (
+                                <span className="text-[9px] px-1 text-[#5A6055]">固有</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={loading}
+                                  onClick={() =>
+                                    onMutate({
+                                      removeGem: {
+                                        groupIndex: group.index,
+                                        gemIndex: gem.index
+                                      }
+                                    })
+                                  }
+                                  title="移除宝石"
+                                  className="p-0.5 text-[#5A6055] hover:text-[#FF3B30] cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {isGemExpanded && hasGemDesc && (
+                            <div className="px-2.5 py-2 bg-[#0D0F0C] border-t border-[#1D211A] space-y-1.5 text-[10px]">
+                              {(gem.tagsZhTw?.length ?? 0) > 0 && (
+                                <div className="flex flex-wrap gap-1">
+                                  {gem.tagsZhTw!.map((tg, idx) => (
+                                    <span
+                                      key={`${tg}-${idx}`}
+                                      className="text-[9px] px-1.5 py-0.5 bg-[#171B15] border border-[#2A3026] text-[#9EA697]"
+                                    >
+                                      {formatTerm(tg, termMode)}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+                              {(gem.descriptionZhTw || gem.description) && (
+                                <div className="text-[11px] leading-relaxed text-[#C8CEC2]">
+                                  {formatTerm(gem.descriptionZhTw || gem.description, termMode)}
+                                </div>
+                              )}
+                              {(gem.statLinesZhTw ?? gem.statLines ?? []).length > 0 && (
+                                <div className="pt-1 border-t border-[#1A1E17] space-y-0.5 text-[#93C5FD]">
+                                  {(gem.statLinesZhTw ?? gem.statLines ?? []).map((line, idx) => (
+                                    <div key={idx}>{formatTerm(line, termMode)}</div>
+                                  ))}
+                                </div>
+                              )}
+                              {(gem.qualityStatLinesZhTw ?? gem.qualityStatLines ?? []).length >
+                                0 && (
+                                <div className="pt-1 border-t border-[#1A1E17] space-y-0.5 text-[#4FD1C5]">
+                                  {(
+                                    gem.qualityStatLinesZhTw ??
+                                    gem.qualityStatLines ??
+                                    []
+                                  ).map((line, idx) => (
+                                    <div key={idx}>品质加成：{formatTerm(line, termMode)}</div>
+                                  ))}
+                                </div>
+                              )}
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 </div>
               );
@@ -498,29 +1215,58 @@ export function LeftPanel({
                   setTimeout(() => void handleParseText(pasted), 20);
                 }
               }}
-              placeholder="在游戏内对装备按 Ctrl+C 后直接 Ctrl+V 粘贴到此处..."
+              placeholder="支持游戏内繁/简中 Ctrl+C 或市集英文复制文本，直接 Ctrl+V 粘贴..."
               className="w-full bg-[#0B0C0A] border border-[#252922] p-2 text-xs text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none focus:border-[#FFB800] resize-y"
             />
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-1.5">
               <button
                 type="button"
                 disabled={parsing || !pasteText.trim()}
                 onClick={() => void handleParseText(pasteText)}
-                className="flex-1 py-1.5 text-xs bg-[#111310] border border-[#363C31] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-40 cursor-pointer"
+                className="flex-1 py-1.5 text-[11px] bg-[#111310] border border-[#363C31] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-40 cursor-pointer"
               >
-                {parsing ? '解析中...' : '解析繁中词条'}
+                {parsing ? '解析中...' : '解析词条'}
+              </button>
+              <button
+                type="button"
+                disabled={comparing || !parsedPreview || !xml}
+                onClick={() => void handleCompareParsed()}
+                className="px-2.5 py-1.5 text-[11px] bg-[#171A15] border border-[#FFB800]/60 text-[#FFB800] hover:border-[#FFB800] disabled:opacity-40 cursor-pointer flex items-center gap-1"
+              >
+                <ArrowLeftRight className="w-3 h-3" />
+                {comparing ? '对比中' : '对比'}
               </button>
               <button
                 type="button"
                 disabled={loading || !parsedPreview}
                 onClick={handleEquipParsed}
-                className="flex-1 py-1.5 text-xs font-medium bg-[#00E676] text-[#0B0C0A] border border-[#00E676] hover:bg-[#19f089] disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1"
+                className="flex-1 py-1.5 text-[11px] font-medium bg-[#00E676] text-[#0B0C0A] border border-[#00E676] hover:bg-[#19f089] disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1"
               >
                 <Check className="w-3.5 h-3.5" />
-                穿戴并重算
+                穿戴
               </button>
             </div>
+
+            {compareResult && calc && (
+              <ItemCompareCard
+                currentCalc={calc}
+                compare={compareResult.result}
+                title={compareResult.title}
+                loading={loading}
+                onEquip={() => {
+                  const rawText = compareResult.rawText;
+                  setCompareResult(null);
+                  onMutate({
+                    equipItem: {
+                      slotName: selectedSlot || undefined,
+                      rawText
+                    }
+                  });
+                }}
+                onClose={() => setCompareResult(null)}
+              />
+            )}
 
             {parseError && (
               <div className="text-xs text-[#FF3B30] border border-[#FF3B30] bg-[#241212] p-2">

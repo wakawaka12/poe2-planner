@@ -1,10 +1,54 @@
-import type { CalcResult } from '@poe2-planner/shared';
+import type {
+  ActiveSkillCalcDetails,
+  BuildMutations,
+  CalcResult,
+  OffenceStats,
+  SkillGroupState
+} from '@poe2-planner/shared';
 import { formatTerm, type TermScriptMode } from '../utils/search';
+import { DamageAnalysisCard } from './DamageAnalysisCard';
 
 interface StatsPanelProps {
+  xml?: string;
   calc: CalcResult | null;
   prevCalc: CalcResult | null;
   termMode: TermScriptMode;
+  loading?: boolean;
+  inspectedSkill?: { groupIndex: number; activeIndex: number } | null;
+  onInspectSkill?: (sel: { groupIndex: number; activeIndex: number } | null) => void;
+  onMutate?: (mutations: BuildMutations) => void;
+}
+
+const DAMAGE_PARTS = [
+  { key: 'physical', label: '物理', color: '#D1D5DB' },
+  { key: 'fire', label: '火焰', color: '#F97316' },
+  { key: 'cold', label: '冰冷', color: '#38BDF8' },
+  { key: 'lightning', label: '闪电', color: '#FACC15' },
+  { key: 'chaos', label: '混沌', color: '#C084FC' }
+] as const;
+
+interface ActiveSkillOption {
+  group: SkillGroupState;
+  skill: ActiveSkillCalcDetails;
+  isMainSkill: boolean;
+}
+
+// PoB2 对 showAverage 技能（如恐怖之柱）的 CombinedDPS 实为单次施放平均伤害，并非 DPS
+function isAverageOnlySkill(skill: ActiveSkillCalcDetails | null | undefined): boolean {
+  return Boolean(skill?.showAverage && skill.combinedDps > 0);
+}
+
+function summarizeSkillForOption(skill: ActiveSkillCalcDetails): string {
+  if (isAverageOnlySkill(skill)) {
+    return `单次 ${formatNum(skill.combinedDps)}${skill.totalDps > 0 ? ` · ${formatNum(skill.totalDps)} DPS` : ''}`;
+  }
+  const dps = skill.combinedDps > 0 ? skill.combinedDps : skill.totalDps;
+  if (dps > 0) return `${formatNum(dps)} DPS`;
+  if (skill.spiritReserved > 0) return `精魂 -${Math.round(skill.spiritReserved)}`;
+  if (skill.duration > 0) return `持续 ${skill.duration.toFixed(1)}s`;
+  if (skill.cooldown > 0) return `冷却 ${skill.cooldown.toFixed(1)}s`;
+  if (skill.aoeRadiusMetres > 0) return `范围 ${skill.aoeRadiusMetres.toFixed(1)}m`;
+  return '已激活';
 }
 
 function formatNum(n: number): string {
@@ -82,7 +126,16 @@ function StatRow({
   );
 }
 
-export function StatsPanel({ calc, prevCalc, termMode }: StatsPanelProps) {
+export function StatsPanel({
+  xml,
+  calc,
+  prevCalc,
+  termMode,
+  loading,
+  inspectedSkill,
+  onInspectSkill,
+  onMutate
+}: StatsPanelProps) {
   if (!calc) {
     return (
       <aside className="w-[320px] shrink-0 bg-[#111310] border-l border-[#252922] p-4 text-xs text-[#8E9587]">
@@ -95,17 +148,167 @@ export function StatsPanel({ calc, prevCalc, termMode }: StatsPanelProps) {
   const prevOff = prevCalc?.offence;
   const prevDef = prevCalc?.defence;
 
+  const allActiveSkills: ActiveSkillOption[] = [];
+  for (const group of state?.skills ?? []) {
+    if (!group.enabled) continue;
+    const isMainGroup = state?.mainSocketGroup === group.index;
+    for (const skill of group.activeSkills ?? []) {
+      allActiveSkills.push({
+        group,
+        skill,
+        isMainSkill: isMainGroup && skill.activeIndex === (group.mainActiveSkill || 1)
+      });
+    }
+  }
+
+  const mainEntry =
+    allActiveSkills.find((e) => e.isMainSkill) ??
+    allActiveSkills.find((e) => e.group.index === state?.mainSocketGroup) ??
+    null;
+
+  const currentEntry =
+    (inspectedSkill
+      ? allActiveSkills.find(
+          (e) =>
+            e.group.index === inspectedSkill.groupIndex &&
+            e.skill.activeIndex === inspectedSkill.activeIndex
+        )
+      : null) ?? mainEntry;
+
+  const activeSkill = currentEntry?.skill ?? null;
+  const isInspectingNonMain = Boolean(currentEntry && !currentEntry.isMainSkill);
+
+  const prevSkillMatch =
+    currentEntry && prevCalc?.state?.skills
+      ? prevCalc.state.skills
+          .find((g) => g.index === currentEntry.group.index)
+          ?.activeSkills?.find((a) => a.activeIndex === currentEntry.skill.activeIndex) ?? null
+      : null;
+
+  const displayOffence: OffenceStats = activeSkill
+    ? {
+        totalDps: activeSkill.totalDps,
+        combinedDps: activeSkill.combinedDps,
+        hitAverage: activeSkill.hitAverage,
+        critChance: activeSkill.critChance,
+        critMultiplier: activeSkill.critMultiplier,
+        speed: activeSkill.speed,
+        hitChance: activeSkill.hitChance,
+        igniteDps: activeSkill.igniteDps,
+        bleedDps: activeSkill.bleedDps,
+        poisonDps: activeSkill.poisonDps,
+        totalDotDps: activeSkill.totalDotDps
+      }
+    : offence;
+
+  const prevDisplayOffence: OffenceStats | undefined = activeSkill
+    ? prevSkillMatch
+      ? {
+          totalDps: prevSkillMatch.totalDps,
+          combinedDps: prevSkillMatch.combinedDps,
+          hitAverage: prevSkillMatch.hitAverage,
+          critChance: prevSkillMatch.critChance,
+          critMultiplier: prevSkillMatch.critMultiplier,
+          speed: prevSkillMatch.speed,
+          hitChance: prevSkillMatch.hitChance,
+          igniteDps: prevSkillMatch.igniteDps,
+          bleedDps: prevSkillMatch.bleedDps,
+          poisonDps: prevSkillMatch.poisonDps,
+          totalDotDps: prevSkillMatch.totalDotDps
+        }
+      : undefined
+    : prevOff;
+
   const totalNodes = state?.tree.nodes.length ?? 0;
   const ws1Count = state?.tree.weaponSet1Nodes.length ?? 0;
   const ws2Count = state?.tree.weaponSet2Nodes.length ?? 0;
 
+  const hasSkillMechanics = Boolean(
+    activeSkill &&
+      (activeSkill.triggeredBy ||
+        activeSkill.manaCost > 0 ||
+        activeSkill.manaPerSecondCost > 0 ||
+        activeSkill.lifeCost > 0 ||
+        activeSkill.lifePerSecondCost > 0 ||
+        activeSkill.esCost > 0 ||
+        activeSkill.rageCost > 0 ||
+        activeSkill.spiritReserved > 0 ||
+        activeSkill.spiritReservedPercent > 0 ||
+        activeSkill.manaReserved > 0 ||
+        activeSkill.lifeReserved > 0 ||
+        activeSkill.cooldown > 0 ||
+        activeSkill.duration > 0 ||
+        activeSkill.aoeRadiusMetres > 0 ||
+        activeSkill.projectileCount > 0 ||
+        activeSkill.curseDelay > 0 ||
+        activeSkill.supportNames.length > 0)
+  );
+
+  const averageOnly = isAverageOnlySkill(activeSkill);
+  const heroTitle =
+    displayOffence.combinedDps > 0 || displayOffence.totalDps > 0
+      ? averageOnly
+        ? '单次施放平均伤害（PoB2 对该技能不按 DPS 展示）'
+        : '综合 DPS（含异常）'
+      : activeSkill && activeSkill.spiritReserved > 0
+        ? '精魂保留消耗'
+        : activeSkill && activeSkill.duration > 0
+          ? '技能持续时间'
+          : activeSkill && activeSkill.cooldown > 0
+            ? '技能冷却时间'
+            : '综合 DPS（含异常）';
+
   return (
     <aside className="w-[320px] shrink-0 bg-[#111310] border-l border-[#252922] flex flex-col h-full overflow-hidden">
-      {/* 顶部主 DPS 核心仪表 */}
-      <div className="p-4 border-b border-[#252922] bg-[#141713]">
-        <div className="flex items-center justify-between text-[11px] text-[#8E9587] mb-1">
-          <span>
-            主力技能：
+      {/* 顶部技能切换与核心仪表 */}
+      <div className="p-3.5 border-b border-[#252922] bg-[#141713] space-y-2">
+        <div className="flex items-center justify-between gap-2 text-[11px] text-[#8E9587]">
+          <span className="truncate">
+            {isInspectingNonMain ? '预览技能' : '主力技能'}
+          </span>
+          <span className="shrink-0">耗时 {calc.durationMs} ms</span>
+        </div>
+
+        {allActiveSkills.length > 0 ? (
+          <select
+            value={
+              currentEntry
+                ? `${currentEntry.group.index}:${currentEntry.skill.activeIndex}`
+                : ''
+            }
+            onChange={(e) => {
+              const [gStr, aStr] = e.target.value.split(':');
+              const groupIndex = Number(gStr);
+              const activeIndex = Number(aStr);
+              if (!groupIndex || !activeIndex) return;
+              const picked = allActiveSkills.find(
+                (x) =>
+                  x.group.index === groupIndex && x.skill.activeIndex === activeIndex
+              );
+              if (picked?.isMainSkill) {
+                onInspectSkill?.(null);
+              } else {
+                onInspectSkill?.({ groupIndex, activeIndex });
+              }
+            }}
+            className="w-full bg-[#0B0C0A] border border-[#2A2F26] px-2 py-1 text-xs text-[#E6E8E3] focus:outline-none focus:border-[#FFB800]"
+          >
+            {allActiveSkills.map((opt) => {
+              const label =
+                formatTerm(opt.skill.nameZhTw, termMode) || opt.skill.name;
+              const prefix = opt.isMainSkill ? '★ [主力] ' : '';
+              return (
+                <option
+                  key={`${opt.group.index}:${opt.skill.activeIndex}`}
+                  value={`${opt.group.index}:${opt.skill.activeIndex}`}
+                >
+                  {`${prefix}#${opt.group.index} ${label} · ${summarizeSkillForOption(opt.skill)}`}
+                </option>
+              );
+            })}
+          </select>
+        ) : (
+          <div className="text-xs text-[#E6E8E3]">
             {buildInfo.mainSkillNameZhTw
               ? `${formatTerm(buildInfo.mainSkillNameZhTw, termMode)}${
                   buildInfo.mainSkillName &&
@@ -114,19 +317,110 @@ export function StatsPanel({ calc, prevCalc, termMode }: StatsPanelProps) {
                     : ''
                 }`
               : buildInfo.mainSkillName || '未选中'}
-          </span>
-          <span>耗时 {calc.durationMs} ms</span>
-        </div>
-        <div className="text-[11px] text-[#8E9587]">综合 DPS（含异常）</div>
-        <div className="text-2xl font-bold text-[#FFB800] tracking-tight mt-0.5 flex items-baseline flex-wrap">
-          <span>{Math.round(offence.combinedDps).toLocaleString('en-US')}</span>
-          <DeltaBadge current={offence.combinedDps} previous={prevOff?.combinedDps} />
-        </div>
-        <div className="mt-2 pt-2 border-t border-[#252922] flex items-center justify-between text-[11px]">
-          <span className="text-[#8E9587]">直接击中 Total DPS</span>
-          <span className="text-[#E6E8E3]">
-            {Math.round(offence.totalDps).toLocaleString('en-US')}
-          </span>
+          </div>
+        )}
+
+        {isInspectingNonMain && currentEntry && (
+          <div className="px-2 py-1 bg-[#1F1A0E] border border-[#4A3B14] flex items-center justify-between gap-2 text-[10px]">
+            <span className="text-[#FFB800] truncate">预览非主力技能详情</span>
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => onInspectSkill?.(null)}
+                className="px-1.5 py-0.5 border border-[#363C31] bg-[#141713] text-[#E6E8E3] hover:border-[#FFB800] cursor-pointer"
+              >
+                回到主力
+              </button>
+              {onMutate && (
+                <button
+                  type="button"
+                  disabled={loading}
+                  onClick={() =>
+                    onMutate({
+                      mainActiveSkill: {
+                        groupIndex: currentEntry.group.index,
+                        activeIndex: currentEntry.skill.activeIndex
+                      }
+                    })
+                  }
+                  className="px-1.5 py-0.5 bg-[#FFB800] text-[#0B0C0A] font-semibold cursor-pointer"
+                >
+                  设为主力
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        <div>
+          <div className="text-[11px] text-[#8E9587]">{heroTitle}</div>
+          {displayOffence.combinedDps > 0 || displayOffence.totalDps > 0 ? (
+            <>
+              <div className="text-2xl font-bold text-[#FFB800] tracking-tight mt-0.5 flex items-baseline flex-wrap">
+                <span>
+                  {Math.round(
+                    displayOffence.combinedDps || displayOffence.totalDps
+                  ).toLocaleString('en-US')}
+                </span>
+                <DeltaBadge
+                  current={displayOffence.combinedDps || displayOffence.totalDps}
+                  previous={
+                    prevDisplayOffence
+                      ? prevDisplayOffence.combinedDps || prevDisplayOffence.totalDps
+                      : undefined
+                  }
+                />
+              </div>
+              <div className="mt-2 pt-2 border-t border-[#252922] flex items-center justify-between text-[11px]">
+                <span className="text-[#8E9587]">
+                  {averageOnly ? '按施法速度折算 DPS（均伤×速度）' : '直接击中 Total DPS'}
+                </span>
+                <span className="text-[#E6E8E3]">
+                  {Math.round(displayOffence.totalDps).toLocaleString('en-US')}
+                </span>
+              </div>
+            </>
+          ) : activeSkill && activeSkill.spiritReserved > 0 ? (
+            <>
+              <div className="text-2xl font-bold text-[#4FD1C5] tracking-tight mt-0.5">
+                {Math.round(activeSkill.spiritReserved)} 精魂
+              </div>
+              <div className="mt-2 pt-2 border-t border-[#252922] flex items-center justify-between text-[11px]">
+                <span className="text-[#8E9587]">
+                  {activeSkill.cooldown > 0
+                    ? '冷却时间'
+                    : activeSkill.duration > 0
+                      ? '持续时间'
+                      : '状态'}
+                </span>
+                <span className="text-[#E6E8E3]">
+                  {activeSkill.cooldown > 0
+                    ? `${activeSkill.cooldown.toFixed(2)}s`
+                    : activeSkill.duration > 0
+                      ? `${activeSkill.duration.toFixed(2)}s`
+                      : '光环 / 触发保留'}
+                </span>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-2xl font-bold text-[#A8D5BA] tracking-tight mt-0.5">
+                {activeSkill && activeSkill.duration > 0
+                  ? `${activeSkill.duration.toFixed(2)}s`
+                  : activeSkill && activeSkill.cooldown > 0
+                    ? `${activeSkill.cooldown.toFixed(2)}s`
+                    : Math.round(displayOffence.combinedDps).toLocaleString('en-US')}
+              </div>
+              <div className="mt-2 pt-2 border-t border-[#252922] flex items-center justify-between text-[11px]">
+                <span className="text-[#8E9587]">效果范围</span>
+                <span className="text-[#E6E8E3]">
+                  {activeSkill && activeSkill.aoeRadiusMetres > 0
+                    ? `${activeSkill.aoeRadiusMetres.toFixed(1)} m`
+                    : '-'}
+                </span>
+              </div>
+            </>
+          )}
         </div>
       </div>
 
@@ -138,41 +432,247 @@ export function StatsPanel({ calc, prevCalc, termMode }: StatsPanelProps) {
           </h3>
           <StatRow
             label="单次平均伤害"
-            value={offence.hitAverage}
-            prevValue={prevOff?.hitAverage}
+            value={displayOffence.hitAverage}
+            prevValue={prevDisplayOffence?.hitAverage}
           />
           <StatRow
-            label="攻击 / 施法速度"
-            value={offence.speed}
-            prevValue={prevOff?.speed}
+            label={
+              activeSkill?.triggeredBy
+                ? '触发频率'
+                : activeSkill?.isAttack
+                  ? '攻击速度'
+                  : activeSkill?.isSpell
+                    ? '施法速度'
+                    : '攻击 / 施法速度'
+            }
+            value={displayOffence.speed}
+            prevValue={prevDisplayOffence?.speed}
             suffix="/s"
           />
           <StatRow
             label="暴击率"
-            value={offence.critChance}
-            prevValue={prevOff?.critChance}
+            value={displayOffence.critChance}
+            prevValue={prevDisplayOffence?.critChance}
             suffix="%"
           />
           <StatRow
             label="暴击伤害倍率"
-            value={offence.critMultiplier * 100}
-            prevValue={prevOff ? prevOff.critMultiplier * 100 : undefined}
+            value={displayOffence.critMultiplier * 100}
+            prevValue={
+              prevDisplayOffence ? prevDisplayOffence.critMultiplier * 100 : undefined
+            }
             suffix="%"
           />
           <StatRow
             label="命中率"
-            value={offence.hitChance}
-            prevValue={prevOff?.hitChance}
+            value={displayOffence.hitChance}
+            prevValue={prevDisplayOffence?.hitChance}
             suffix="%"
           />
-          {offence.totalDotDps > 0 && (
+          {displayOffence.totalDotDps > 0 && (
             <StatRow
               label="持续异常总 DPS"
-              value={offence.totalDotDps}
-              prevValue={prevOff?.totalDotDps}
+              value={displayOffence.totalDotDps}
+              prevValue={prevDisplayOffence?.totalDotDps}
             />
           )}
+          {displayOffence.igniteDps > 0 && (
+            <StatRow
+              label="点燃 DPS"
+              value={displayOffence.igniteDps}
+              prevValue={prevDisplayOffence?.igniteDps}
+            />
+          )}
+          {displayOffence.bleedDps > 0 && (
+            <StatRow
+              label="流血 DPS"
+              value={displayOffence.bleedDps}
+              prevValue={prevDisplayOffence?.bleedDps}
+            />
+          )}
+          {displayOffence.poisonDps > 0 && (
+            <StatRow
+              label="中毒 DPS"
+              value={displayOffence.poisonDps}
+              prevValue={prevDisplayOffence?.poisonDps}
+            />
+          )}
+
+          {activeSkill?.damageBreakdown &&
+            (() => {
+              const bd = activeSkill.damageBreakdown;
+              const entries = DAMAGE_PARTS.map((p) => ({
+                ...p,
+                val: bd[p.key]
+              })).filter((e) => e.val > 0);
+              const total = entries.reduce((acc, e) => acc + e.val, 0);
+              if (total <= 0) return null;
+              return (
+                <div className="pt-2 space-y-1">
+                  <div className="text-[11px] text-[#8E9587]">伤害构成（单次均伤占比）</div>
+                  <div className="h-1.5 w-full bg-[#171A15] flex overflow-hidden">
+                    {entries.map((e) => (
+                      <div
+                        key={e.key}
+                        style={{
+                          width: `${(e.val / total) * 100}%`,
+                          backgroundColor: e.color
+                        }}
+                      />
+                    ))}
+                  </div>
+                  <div className="flex flex-wrap gap-x-2.5 gap-y-0.5 text-[10px]">
+                    {entries.map((e) => (
+                      <span key={e.key} style={{ color: e.color }}>
+                        {e.label} {formatNum(e.val)} ({Math.round((e.val / total) * 100)}%)
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
         </section>
+
+        {xml && <DamageAnalysisCard xml={xml} termMode={termMode} />}
+
+        {hasSkillMechanics && activeSkill && (
+          <section>
+            <h3 className="text-[11px] font-semibold text-[#C4B5FD] uppercase tracking-wider pb-1.5 border-b border-[#252922] mb-1">
+              技能消耗与机制
+            </h3>
+            {activeSkill.triggeredBy && (
+              <div className="flex items-center justify-between py-1 border-b border-[#1D211A] text-xs">
+                <span className="text-[#8E9587]">触发来源</span>
+                <span className="text-[#C4B5FD]">
+                  {formatTerm(activeSkill.triggeredByZhTw, termMode) ||
+                    activeSkill.triggeredBy}
+                </span>
+              </div>
+            )}
+            {activeSkill.manaCost > 0 && (
+              <StatRow label="魔力消耗" value={activeSkill.manaCost} />
+            )}
+            {activeSkill.manaPerSecondCost > 0 && (
+              <StatRow label="每秒魔力消耗" value={activeSkill.manaPerSecondCost} suffix="/s" />
+            )}
+            {activeSkill.lifeCost > 0 && (
+              <StatRow label="生命消耗" value={activeSkill.lifeCost} />
+            )}
+            {activeSkill.lifePerSecondCost > 0 && (
+              <StatRow label="每秒生命消耗" value={activeSkill.lifePerSecondCost} suffix="/s" />
+            )}
+            {activeSkill.esCost > 0 && (
+              <StatRow label="能量护盾消耗" value={activeSkill.esCost} />
+            )}
+            {activeSkill.rageCost > 0 && (
+              <StatRow label="怒火消耗" value={activeSkill.rageCost} />
+            )}
+            {activeSkill.spiritReserved > 0 && (
+              <StatRow label="精魂保留" value={activeSkill.spiritReserved} />
+            )}
+            {activeSkill.spiritReservedPercent > 0 && (
+              <StatRow
+                label="精魂百分比保留"
+                value={activeSkill.spiritReservedPercent}
+                suffix="%"
+              />
+            )}
+            {activeSkill.manaReserved > 0 && (
+              <StatRow label="魔力保留" value={activeSkill.manaReserved} />
+            )}
+            {activeSkill.lifeReserved > 0 && (
+              <StatRow label="生命保留" value={activeSkill.lifeReserved} />
+            )}
+            {activeSkill.cooldown > 0 && (
+              <StatRow label="冷却时间" value={activeSkill.cooldown} suffix="s" />
+            )}
+            {activeSkill.duration > 0 && (
+              <StatRow label="持续时间" value={activeSkill.duration} suffix="s" />
+            )}
+            {activeSkill.aoeRadiusMetres > 0 && (
+              <StatRow label="效果范围半径" value={activeSkill.aoeRadiusMetres} suffix="m" />
+            )}
+            {activeSkill.projectileCount > 0 && (
+              <StatRow label="投射物数量" value={activeSkill.projectileCount} />
+            )}
+            {activeSkill.curseDelay > 0 && (
+              <StatRow label="诅咒生效延迟" value={activeSkill.curseDelay} suffix="s" />
+            )}
+            {activeSkill.supportNames.length > 0 && (
+              <div className="pt-1.5">
+                <div className="text-[10px] text-[#8E9587] mb-1">
+                  生效辅助宝石 ({activeSkill.supportNames.length})
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {activeSkill.supportNames.map((supEn, i) => (
+                    <span
+                      key={`${supEn}-${i}`}
+                      className="px-1.5 py-0.5 text-[10px] bg-[#141A15] border border-[#263529] text-[#A8D5BA]"
+                    >
+                      {formatTerm(activeSkill.supportNamesZhTw?.[i], termMode) || supEn}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+        )}
+
+        {activeSkill &&
+          (activeSkill.descriptionZhTw ||
+            activeSkill.description ||
+            (activeSkill.tagsZhTw?.length ?? 0) > 0 ||
+            (activeSkill.statLinesZhTw?.length ?? 0) > 0 ||
+            (activeSkill.statLines?.length ?? 0) > 0) && (
+            <section>
+              <h3 className="text-[11px] font-semibold text-[#93C5FD] uppercase tracking-wider pb-1.5 border-b border-[#252922] mb-1.5">
+                技能描述与词条
+              </h3>
+              <div className="space-y-2">
+                {(activeSkill.tagsZhTw?.length ?? 0) > 0 && (
+                  <div className="flex flex-wrap gap-1">
+                    {activeSkill.tagsZhTw!.map((tg, idx) => (
+                      <span
+                        key={`${tg}-${idx}`}
+                        className="text-[10px] px-1.5 py-0.5 bg-[#171B15] border border-[#2A3026] text-[#9EA697]"
+                      >
+                        {formatTerm(tg, termMode)}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {(activeSkill.descriptionZhTw || activeSkill.description) && (
+                  <p className="text-[11px] leading-relaxed text-[#C8CEC2]">
+                    {formatTerm(
+                      activeSkill.descriptionZhTw || activeSkill.description,
+                      termMode
+                    )}
+                  </p>
+                )}
+                {(activeSkill.statLinesZhTw ?? activeSkill.statLines ?? []).length > 0 && (
+                  <div className="pt-1.5 border-t border-[#1D211A] space-y-0.5 text-[11px] leading-snug text-[#93C5FD]">
+                    {(activeSkill.statLinesZhTw ?? activeSkill.statLines ?? []).map(
+                      (line, idx) => (
+                        <div key={idx}>{formatTerm(line, termMode)}</div>
+                      )
+                    )}
+                  </div>
+                )}
+                {(activeSkill.qualityStatLinesZhTw ?? activeSkill.qualityStatLines ?? []).length >
+                  0 && (
+                  <div className="pt-1.5 border-t border-[#1D211A] space-y-0.5 text-[11px] text-[#4FD1C5]">
+                    {(
+                      activeSkill.qualityStatLinesZhTw ??
+                      activeSkill.qualityStatLines ??
+                      []
+                    ).map((line, idx) => (
+                      <div key={idx}>品质加成：{formatTerm(line, termMode)}</div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
 
         <section>
           <h3 className="text-[11px] font-semibold text-[#00E676] uppercase tracking-wider pb-1.5 border-b border-[#252922] mb-1">

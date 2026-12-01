@@ -532,7 +532,7 @@ local function extract_calc_result()
       igniteDps = num(out.IgniteDPS),
       bleedDps = num(out.BleedDPS),
       poisonDps = num(out.PoisonDPS),
-      totalDotDps = num(out.TotalDot or out.TotalDotInstance),
+      totalDotDps = num(out.TotalDotDPS or out.TotalDot or out.TotalDotInstance),
     },
     defence = {
       life = num(out.Life),
@@ -561,8 +561,25 @@ local function extract_build_state()
   local nodes = json_array({})
   local ws1 = json_array({})
   local ws2 = json_array({})
+  local alternateStartNodes = json_array({})
+  local disconnectedAllowedNodes = json_array({})
 
   if spec and spec.allocNodes then
+    local altSeen = {}
+    if spec.jewels and spec.tree and spec.tree.classStartNodeNameMap then
+      for socketNodeId, itemId in pairs(spec.jewels) do
+        if spec.allocNodes[socketNodeId] and tonumber(itemId) and tonumber(itemId) > 0 then
+          local item = (spec.GetJewel and spec:GetJewel(itemId)) or (build.itemsTab and build.itemsTab.items and build.itemsTab.items[itemId])
+          local altClass = item and item.jewelData and item.jewelData.alternateClassStart
+          local startNodeId = altClass and spec.tree.classStartNodeNameMap[altClass]
+          if type(startNodeId) == "number" and not altSeen[startNodeId] then
+            altSeen[startNodeId] = true
+            table.insert(alternateStartNodes, startNodeId)
+          end
+        end
+      end
+    end
+
     for id, node in pairs(spec.allocNodes) do
       if type(id) == "number" and node.type ~= "ClassStart" and node.type ~= "AscendClassStart" then
         table.insert(nodes, id)
@@ -572,25 +589,221 @@ local function extract_build_state()
         elseif mode == 2 then
           table.insert(ws2, id)
         end
+        local hasLeap = node.intuitiveLeapLikesAffecting and #node.intuitiveLeapLikesAffecting > 0
+        if hasLeap or node.connectedToStart == false then
+          table.insert(disconnectedAllowedNodes, id)
+        end
       end
     end
     table.sort(nodes)
     table.sort(ws1)
     table.sort(ws2)
+    table.sort(alternateStartNodes)
+    table.sort(disconnectedAllowedNodes)
+  end
+
+  local function extract_granted_effect_text(ge, gemData, level, quality)
+    local desc = (ge and type(ge.description) == "string") and ge.description or ""
+    local tagStr = (gemData and type(gemData.tagString) == "string") and gemData.tagString or ""
+    local statLines = json_array({})
+    local qualityStatLines = json_array({})
+    local describeStats = build and build.data and build.data.describeStats
+    if ge and describeStats then
+      pcall(function()
+        local ss = ge.statSets and ge.statSets[1]
+        if ss then
+          local stats = {}
+          for _, cs in ipairs(ss.constantStats or {}) do
+            stats[cs[1]] = cs[2]
+          end
+          local lv = tonumber(level) or 1
+          local lvData = ss.levels and (ss.levels[lv] or ss.levels[1]) or nil
+          if lvData and ss.stats then
+            for idx, sName in ipairs(ss.stats) do
+              local v = lvData[idx]
+              if v ~= nil then
+                stats[sName] = v
+              end
+            end
+          end
+          local lines = describeStats(stats, ss.statDescriptionScope or ge.statDescriptionScope or "skill_stat_descriptions", false)
+          for _, lineText in ipairs(lines or {}) do
+            if type(lineText) == "string" and lineText ~= "" then
+              table.insert(statLines, lineText)
+            end
+          end
+        end
+      end)
+      local qVal = tonumber(quality) or 0
+      if qVal > 0 and ge.qualityStats and #ge.qualityStats > 0 then
+        pcall(function()
+          for _, qual in ipairs(ge.qualityStats) do
+            local statSetIdx = (qual[3] and qual[3][1] or 0) + 1
+            local statSet = (ge.statSets and (ge.statSets[statSetIdx] or ge.statSets[1])) or nil
+            local scope = (statSet and statSet.statDescriptionScope) or ge.statDescriptionScope or "skill_stat_descriptions"
+            local qStats = { [qual[1]] = (tonumber(qual[2]) or 0) * qVal }
+            local qLines = describeStats(qStats, scope, true)
+            for _, lineText in ipairs(qLines or {}) do
+              if type(lineText) == "string" and lineText ~= "" then
+                table.insert(qualityStatLines, lineText)
+              end
+            end
+          end
+        end)
+      end
+    end
+    return {
+      description = desc,
+      tagString = tagStr,
+      statLines = statLines,
+      qualityStatLines = qualityStatLines,
+    }
   end
 
   local skills = json_array({})
   if build and build.skillsTab and build.skillsTab.socketGroupList then
+    local env = build.calcsTab and build.calcsTab.mainEnv
+    local groupIndexMap = {}
     for gIdx, group in ipairs(build.skillsTab.socketGroupList) do
-      -- 跳过由装备/天赋自动赋予的不可编辑技能（source 非空）或保留标记
-      if not group.source then
+      groupIndexMap[group] = gIdx
+    end
+
+    -- 从 PoB2 mainEnv 与 GlobalCache 提取每个启用主动技能的完整计算详情
+    local activeSkillsByGroup = {}
+    if env and env.player and env.player.activeSkillList then
+      for _, sk in ipairs(env.player.activeSkillList) do
+        local gIdx = sk.socketGroup and groupIndexMap[sk.socketGroup]
+        if gIdx then
+          local uuid = cacheSkillUUID(sk, env)
+          local cached = GlobalCache and GlobalCache.cachedData and GlobalCache.cachedData.MAIN and GlobalCache.cachedData.MAIN[uuid]
+          local act = (cached and cached.ActiveSkill) or sk
+          local o = (cached and cached.Env and cached.Env.player and cached.Env.player.output)
+            or (sk == env.player.mainSkill and build.calcsTab and build.calcsTab.mainOutput)
+            or {}
+          local mo = cached and cached.Env and cached.Env.minion and cached.Env.minion.output or nil
+          local dmgOut = o
+          if num(o.CombinedDPS) == 0 and num(o.TotalDPS) == 0 and mo and (num(mo.CombinedDPS) > 0 or num(mo.TotalDPS) > 0) then
+            dmgOut = mo
+          end
+
+          local st = act.skillTypes or {}
+          local sf = (act.activeEffect and act.activeEffect.statSet and act.activeEffect.statSet.skillFlags) or act.skillFlags or {}
+          local sd = sk.skillData or act.skillData or {}
+
+          local skillName = (act.activeEffect and act.activeEffect.grantedEffect and act.activeEffect.grantedEffect.name)
+            or (sk.activeEffect and sk.activeEffect.grantedEffect and sk.activeEffect.grantedEffect.name)
+            or ""
+          local triggeredBy = ""
+          if act.triggeredBy then
+            triggeredBy = (act.triggeredBy.srcInstance and act.triggeredBy.srcInstance.nameSpec)
+              or (act.triggeredBy.gemData and act.triggeredBy.gemData.name)
+              or (act.triggeredBy.grantedEffect and act.triggeredBy.grantedEffect.name)
+              or ""
+          end
+
+          local supportNames = json_array({})
+          for _, ef in ipairs(act.effectList or {}) do
+            if ef.grantedEffect and ef.grantedEffect.support then
+              local sName = (ef.srcInstance and ef.srcInstance.nameSpec)
+                or (ef.gemData and ef.gemData.name)
+                or ef.grantedEffect.name
+              if sName and sName ~= "" then
+                table.insert(supportNames, sName)
+              end
+            end
+          end
+
+          local actText = extract_granted_effect_text(
+            act.activeEffect and act.activeEffect.grantedEffect,
+            act.activeEffect and act.activeEffect.gemData,
+            act.activeEffect and act.activeEffect.level,
+            act.activeEffect and act.activeEffect.quality
+          )
+
+          activeSkillsByGroup[gIdx] = activeSkillsByGroup[gIdx] or json_array({})
+          local activeList = activeSkillsByGroup[gIdx]
+          table.insert(activeList, {
+            activeIndex = #activeList + 1,
+            name = skillName,
+            triggeredBy = triggeredBy ~= "" and triggeredBy or nil,
+            isAttack = st[SkillType.Attack] == true,
+            isSpell = st[SkillType.Spell] == true,
+            isCurse = st[SkillType.AppliesCurse] == true,
+            isMinion = st[SkillType.CreatesMinion] == true,
+            hasReservation = st[SkillType.HasReservation] == true,
+            showAverage = sf.showAverage == true,
+            totalDps = num(dmgOut.TotalDPS),
+            combinedDps = num(dmgOut.CombinedDPS),
+            hitAverage = num(dmgOut.AverageDamage or dmgOut.AverageHit),
+            critChance = num(dmgOut.CritChance),
+            critMultiplier = num(dmgOut.CritMultiplier),
+            speed = num(dmgOut.Speed),
+            hitChance = num(dmgOut.HitChance),
+            igniteDps = num(dmgOut.IgniteDPS),
+            bleedDps = num(dmgOut.BleedDPS),
+            poisonDps = num(dmgOut.PoisonDPS),
+            totalDotDps = num(dmgOut.TotalDotDPS or dmgOut.TotalDot or dmgOut.TotalDotInstance),
+            damageBreakdown = {
+              physical = num(dmgOut.PhysicalStoredCombinedAvg),
+              fire = num(dmgOut.FireStoredCombinedAvg),
+              cold = num(dmgOut.ColdStoredCombinedAvg),
+              lightning = num(dmgOut.LightningStoredCombinedAvg),
+              chaos = num(dmgOut.ChaosStoredCombinedAvg),
+            },
+            manaCost = num(o.ManaCost),
+            manaPerSecondCost = num(o.ManaPerSecondCost),
+            lifeCost = num(o.LifeCost),
+            lifePerSecondCost = num(o.LifePerSecondCost),
+            esCost = num(o.ESCost),
+            rageCost = num(o.RageCost),
+            spiritReserved = num(sd.SpiritReservedBase),
+            spiritReservedPercent = num(sd.SpiritReservedPercent),
+            manaReserved = num(sd.ManaReservedBase),
+            manaReservedPercent = num(sd.ManaReservedPercent),
+            lifeReserved = num(sd.LifeReservedBase),
+            lifeReservedPercent = num(sd.LifeReservedPercent),
+            cooldown = num(o.Cooldown),
+            duration = num(o.Duration),
+            aoeRadiusMetres = num(o.AreaOfEffectRadiusMetres),
+            projectileCount = num(o.ProjectileCount),
+            curseDelay = num(o.CurseDelay),
+            supportNames = supportNames,
+            description = actText.description,
+            tagString = actText.tagString,
+            statLines = actText.statLines,
+            qualityStatLines = actText.qualityStatLines,
+          })
+        end
+      end
+    end
+
+    for gIdx, group in ipairs(build.skillsTab.socketGroupList) do
+      -- 保留装备/天赋赋予的可辅助技能组，仅跳过单颗默认普攻、空占位组及无名内置触发组（如 Thorns）
+      local gemCount = #(group.gemList or {})
+      local isBareDefault = (group.source == "Default Attack") and (gemCount <= 1)
+      local isEmptySource = group.source and (gemCount == 0)
+      local isUnnamedSource = false
+      if group.source and gemCount > 0 then
+        local anyNamed = false
+        for _, gem in ipairs(group.gemList) do
+          local ns = gem.nameSpec or (gem.gemData and gem.gemData.name) or ""
+          local gid = gem.gemId or (gem.gemData and gem.gemData.id) or ""
+          if ns ~= "" or gid ~= "" then
+            anyNamed = true
+            break
+          end
+        end
+        if not anyNamed then
+          isUnnamedSource = true
+        end
+      end
+      if not isBareDefault and not isEmptySource and not isUnnamedSource then
         local gems = json_array({})
         if group.gemList then
           for kIdx, gem in ipairs(group.gemList) do
-            local isSup = false
-            if gem.gemData and gem.gemData.grantedEffect and gem.gemData.grantedEffect.support then
-              isSup = true
-            end
+            local ge = (gem.gemData and gem.gemData.grantedEffect) or gem.grantedEffect
+            local isSup = (ge and ge.support == true) or false
+            local gemText = extract_granted_effect_text(ge, gem.gemData, gem.level, gem.quality)
             table.insert(gems, {
               index = kIdx,
               nameSpec = gem.nameSpec or (gem.gemData and gem.gemData.name) or "",
@@ -599,6 +812,10 @@ local function extract_build_state()
               quality = tonumber(gem.quality) or 0,
               enabled = gem.enabled ~= false,
               isSupport = isSup,
+              description = gemText.description,
+              tagString = gemText.tagString,
+              statLines = gemText.statLines,
+              qualityStatLines = gemText.qualityStatLines,
             })
           end
         end
@@ -608,7 +825,9 @@ local function extract_build_state()
           label = group.label or "",
           mainActiveSkill = tonumber(group.mainActiveSkill) or 1,
           slot = group.slot,
+          source = group.source or "",
           gems = gems,
+          activeSkills = activeSkillsByGroup[gIdx] or json_array({}),
         })
       end
     end
@@ -713,15 +932,71 @@ local function extract_build_state()
     end
   end
 
+  local ci = (build and build.configTab and build.configTab.input) or {}
+  local customModsText = ""
+  if build and build.configTab and build.configTab.configSets then
+    local cset = build.configTab.configSets[build.configTab.activeConfigSetId or 1]
+    if cset and cset.customModsList then
+      local parts = {}
+      for _, blk in ipairs(cset.customModsList) do
+        if blk and blk.enabled ~= false and type(blk.text) == "string" and blk.text ~= "" then
+          table.insert(parts, blk.text)
+        end
+      end
+      customModsText = table.concat(parts, "\n")
+    end
+  end
+
+  local enemyIsBoss = ci.enemyIsBoss
+  if enemyIsBoss ~= "None" and enemyIsBoss ~= "Boss" and enemyIsBoss ~= "Pinnacle" and enemyIsBoss ~= "Uber" then
+    enemyIsBoss = "Pinnacle"
+  end
+
+  local configState = {
+    enemyIsBoss = enemyIsBoss,
+    enemyLevel = tonumber(ci.enemyLevel),
+    usePowerCharges = ci.usePowerCharges == true,
+    overridePowerCharges = tonumber(ci.overridePowerCharges),
+    useFrenzyCharges = ci.useFrenzyCharges == true,
+    overrideFrenzyCharges = tonumber(ci.overrideFrenzyCharges),
+    useEnduranceCharges = ci.useEnduranceCharges == true,
+    overrideEnduranceCharges = tonumber(ci.overrideEnduranceCharges),
+    conditionCritRecently = ci.conditionCritRecently == true,
+    conditionKilledRecently = ci.conditionKilledRecently == true,
+    conditionBeenHitRecently = ci.conditionBeenHitRecently == true,
+    conditionLeeching = ci.conditionLeeching == true,
+    conditionLowLife = ci.conditionLowLife == true,
+    conditionFullLife = ci.conditionFullLife == true,
+    conditionFullEnergyShield = ci.conditionFullEnergyShield == true,
+    multiplierNearbyEnemies = tonumber(ci.multiplierNearbyEnemies),
+    conditionEnemyShocked = ci.conditionEnemyShocked == true,
+    conditionShockEffect = tonumber(ci.conditionShockEffect),
+    conditionEnemyChilled = ci.conditionEnemyChilled == true,
+    conditionEnemyFrozen = ci.conditionEnemyFrozen == true,
+    conditionEnemyIgnited = ci.conditionEnemyIgnited == true,
+    conditionEnemyBleeding = ci.conditionEnemyBleeding == true,
+    conditionEnemyPoisoned = ci.conditionEnemyPoisoned == true,
+    conditionEnemyIntimidated = ci.conditionEnemyIntimidated == true,
+    conditionEnemyUnnerved = ci.conditionEnemyUnnerved == true,
+    conditionEnemyCoveredInAsh = ci.conditionEnemyCoveredInAsh == true,
+    conditionEnemyFireExposure = ci.conditionEnemyFireExposure == true,
+    conditionEnemyColdExposure = ci.conditionEnemyColdExposure == true,
+    conditionEnemyLightningExposure = ci.conditionEnemyLightningExposure == true,
+    customMods = customModsText,
+  }
+
   return {
     className = (spec and spec.curClassName) or "",
     ascendClassName = (spec and spec.curAscendClassName) or "None",
     level = (build and build.characterLevel) or 1,
     mainSocketGroup = (build and tonumber(build.mainSocketGroup)) or 1,
+    config = configState,
     tree = {
       nodes = nodes,
       weaponSet1Nodes = ws1,
       weaponSet2Nodes = ws2,
+      alternateStartNodes = alternateStartNodes,
+      disconnectedAllowedNodes = disconnectedAllowedNodes,
     },
     skills = skills,
     items = items,
@@ -764,6 +1039,65 @@ local function apply_mutations(mut)
 
   if mut.mainSocketGroup ~= nil then
     build.mainSocketGroup = tonumber(mut.mainSocketGroup) or build.mainSocketGroup
+  end
+
+  if mut.mainActiveSkill and mut.mainActiveSkill.groupIndex then
+    local gi = tonumber(mut.mainActiveSkill.groupIndex)
+    local ai = tonumber(mut.mainActiveSkill.activeIndex) or 1
+    if gi and build.skillsTab and build.skillsTab.socketGroupList[gi] then
+      build.mainSocketGroup = gi
+      build.skillsTab.socketGroupList[gi].mainActiveSkill = ai
+      build.skillsTab.socketGroupList[gi].mainActiveSkillCalcs = ai
+    end
+  end
+
+  if mut.config and build and build.configTab then
+    build.configTab.input = build.configTab.input or {}
+    local ci = build.configTab.input
+    local boolKeys = {
+      "usePowerCharges", "useFrenzyCharges", "useEnduranceCharges",
+      "conditionCritRecently", "conditionKilledRecently", "conditionBeenHitRecently",
+      "conditionLeeching", "conditionLowLife", "conditionFullLife", "conditionFullEnergyShield",
+      "conditionEnemyShocked", "conditionEnemyChilled", "conditionEnemyFrozen",
+      "conditionEnemyIgnited", "conditionEnemyBleeding", "conditionEnemyPoisoned",
+      "conditionEnemyIntimidated", "conditionEnemyUnnerved", "conditionEnemyCoveredInAsh",
+      "conditionEnemyFireExposure", "conditionEnemyColdExposure", "conditionEnemyLightningExposure",
+    }
+    for _, k in ipairs(boolKeys) do
+      if mut.config[k] ~= nil then
+        ci[k] = (mut.config[k] == true)
+      end
+    end
+    if type(mut.config.enemyIsBoss) == "string" then
+      local b = mut.config.enemyIsBoss
+      if b == "None" or b == "Boss" or b == "Pinnacle" or b == "Uber" then
+        ci.enemyIsBoss = b
+      end
+    end
+    local numKeys = {
+      "enemyLevel", "overridePowerCharges", "overrideFrenzyCharges",
+      "overrideEnduranceCharges", "multiplierNearbyEnemies", "conditionShockEffect",
+    }
+    for _, k in ipairs(numKeys) do
+      if mut.config[k] ~= nil then
+        local v = tonumber(mut.config[k])
+        if v == nil or v <= 0 then
+          ci[k] = nil
+        else
+          ci[k] = v
+        end
+      end
+    end
+    if type(mut.config.customMods) == "string" and build.configTab.configSets then
+      local cset = build.configTab.configSets[build.configTab.activeConfigSetId or 1]
+      if cset then
+        cset.customModsList = { { title = "Default", enabled = true, text = mut.config.customMods } }
+        ci.customMods = nil
+      end
+    end
+    if build.configTab.BuildModList then
+      build.configTab:BuildModList()
+    end
   end
 
   if mut.tree and mut.tree.nodes then
@@ -952,6 +1286,188 @@ while true do
       send_json({ id = "", ok = false, error = "JSON decode error: " .. tostring(dec_err) })
     elseif req.action == "ping" then
       send_json({ id = req.id, ok = true, pong = true })
+    elseif req.action == "get_gem_catalog" then
+      local catalog = {}
+      local gemsTbl = (build and build.data and build.data.gems) or (data and data.gems) or {}
+      for tblKey, gd in pairs(gemsTbl) do
+        if type(gd) == "table" and gd.name and gd.name ~= "" then
+          local ge = gd.grantedEffect
+          catalog[gd.name] = {
+            description = (ge and type(ge.description) == "string") and ge.description or "",
+            tagString = (type(gd.tagString) == "string") and gd.tagString or "",
+            pobGemId = (type(tblKey) == "string") and tblKey or "",
+            gameId = (type(gd.gameId) == "string") and gd.gameId or "",
+            variantId = (type(gd.variantId) == "string") and gd.variantId or "",
+            grantedEffectId = (type(gd.grantedEffectId) == "string") and gd.grantedEffectId or "",
+            isSupport = (ge and ge.support == true) or false,
+          }
+        end
+      end
+      send_json({ id = req.id, ok = true, catalog = catalog })
+    elseif req.action == "node_power" then
+      local payload = nil
+      local ok, err = pcall(function()
+        loadBuildFromXML(req.xml or "", "NodePower")
+        runCallback("OnFrame")
+        local maxDist = math.max(1, math.min(4, tonumber(req.maxDist) or 3))
+        local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+        local baseDps = num(calcBase.CombinedDPS)
+        if baseDps <= 0 then baseDps = num(calcBase.TotalDPS) end
+        local baseEhp = num(calcBase.TotalEHP)
+        local baseLife = num(calcBase.Life)
+        local baseEs = num(calcBase.EnergyShield)
+        local granted = (build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.grantedPassives) or {}
+        local curAsc = build.spec and build.spec.curAscendClassName
+        local cache = {}
+        local evaluated = 0
+        local list = {}
+        for nodeId, node in pairs(build.spec.nodes) do
+          local dist = tonumber(node.pathDist) or 1000
+          if type(nodeId) == "number" and not node.alloc and node.modKey ~= "" and not granted[nodeId] and dist >= 1 and dist <= maxDist and (not node.ascendancyName or node.ascendancyName == curAsc) then
+            evaluated = evaluated + 1
+            if not cache[node.modKey] then
+              cache[node.modKey] = calcFunc({ addNodes = { [node] = true } }, false)
+            end
+            local out = cache[node.modKey]
+            local nextDps = num(out.CombinedDPS)
+            if nextDps <= 0 then nextDps = num(out.TotalDPS) end
+            local nextEhp = num(out.TotalEHP)
+            local dpsDelta = nextDps - baseDps
+            local ehpDelta = nextEhp - baseEhp
+            local dpsPct = baseDps > 0 and (dpsDelta / baseDps * 100) or 0
+            local ehpPct = baseEhp > 0 and (ehpDelta / baseEhp * 100) or 0
+            if math.abs(dpsPct) >= 0.05 or math.abs(ehpPct) >= 0.05 then
+              table.insert(list, {
+                id = nodeId,
+                dist = dist,
+                dpsDelta = dpsDelta,
+                dpsDeltaPct = dpsPct,
+                ehpDelta = ehpDelta,
+                ehpDeltaPct = ehpPct,
+                dpsPerPointPct = dpsPct / dist,
+                ehpPerPointPct = ehpPct / dist,
+                lifeDelta = num(out.Life) - baseLife,
+                esDelta = num(out.EnergyShield) - baseEs,
+              })
+            end
+          end
+        end
+        table.sort(list, function(a, b) return a.dpsDeltaPct > b.dpsDeltaPct end)
+        payload = {
+          maxDist = maxDist,
+          baseDps = baseDps,
+          baseEhp = baseEhp,
+          evaluatedCount = evaluated,
+          nodes = json_array(list),
+        }
+      end)
+      if not ok then
+        send_json({ id = req.id, ok = false, error = tostring(err) })
+      else
+        payload.id = req.id
+        payload.ok = true
+        send_json(payload)
+      end
+    elseif req.action == "damage_analysis" then
+      local payload = nil
+      local ok, err = pcall(function()
+        loadBuildFromXML(req.xml or "", "DamageAnalysis")
+        runCallback("OnFrame")
+        local mainEnv = build.calcsTab and build.calcsTab.mainEnv
+        local sk = mainEnv and mainEnv.player and mainEnv.player.mainSkill
+        local o = (build.calcsTab and build.calcsTab.mainOutput) or {}
+        local sml = sk and sk.skillModList
+        local scfg = sk and sk.skillCfg
+        local skillName = (sk and sk.activeEffect and sk.activeEffect.grantedEffect and sk.activeEffect.grantedEffect.name) or ""
+
+        local typeMods = {
+          { type = "Physical", mods = { "Damage", "PhysicalDamage" } },
+          { type = "Fire", mods = { "Damage", "FireDamage", "ElementalDamage" } },
+          { type = "Cold", mods = { "Damage", "ColdDamage", "ElementalDamage" } },
+          { type = "Lightning", mods = { "Damage", "LightningDamage", "ElementalDamage" } },
+          { type = "Chaos", mods = { "Damage", "ChaosDamage" } },
+        }
+        local stages = json_array({})
+        for _, specType in ipairs(typeMods) do
+          local t = specType.type
+          local summedMin = num(o[t .. "SummedMinBase"])
+          local summedMax = num(o[t .. "SummedMaxBase"])
+          local combinedAvg = num(o[t .. "StoredCombinedAvg"])
+          local hitAvg = num(o[t .. "HitAverage"])
+          if summedMax > 0 or combinedAvg > 0 or hitAvg > 0 then
+            table.insert(stages, {
+              type = t,
+              baseMin = num(o[t .. "MinBase"]),
+              baseMax = num(o[t .. "MaxBase"]),
+              summedMin = summedMin,
+              summedMax = summedMax,
+              incPct = sml and scfg and num(sml:Sum("INC", scfg, unpack(specType.mods))) or 0,
+              moreMult = sml and scfg and num(sml:More(scfg, unpack(specType.mods))) or 1,
+              hitAvg = hitAvg,
+              combinedAvg = combinedAvg,
+            })
+          end
+        end
+
+        local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+        local baseDps = num(calcBase.CombinedDPS)
+        if baseDps <= 0 then baseDps = num(calcBase.TotalDPS) end
+        local baseEhp = num(calcBase.TotalEHP)
+        local probes = {
+          { key = "incDmg", label = "+20% 伤害提高", category = "offence", mod = { "Damage", "INC", 20 } },
+          { key = "moreDmg", label = "+10% 更多伤害", category = "offence", mod = { "Damage", "MORE", 10 } },
+          { key = "critChance", label = "+30% 暴击率提高", category = "offence", mod = { "CritChance", "INC", 30 } },
+          { key = "critMulti", label = "+20% 暴击伤害加成", category = "offence", mod = { "CritMultiplier", "INC", 20 } },
+          { key = "speed", label = "+10% 攻施速度", category = "offence", mod = { "Speed", "INC", 10 } },
+          { key = "life", label = "+100 最大生命", category = "defence", mod = { "Life", "BASE", 100 } },
+          { key = "es", label = "+100 能量护盾", category = "defence", mod = { "EnergyShield", "BASE", 100 } },
+        }
+        local marginalGains = json_array({})
+        for _, p in ipairs(probes) do
+          local ml = new("ModList"):ModList()
+          ml:NewMod(p.mod[1], p.mod[2], p.mod[3], "MarginalProbe")
+          local fakeNode = { id = -999, dn = "Probe", type = "Normal", modList = ml }
+          local out = calcFunc({ addNodes = { [fakeNode] = true } }, false)
+          local nextDps = num(out.CombinedDPS)
+          if nextDps <= 0 then nextDps = num(out.TotalDPS) end
+          local dpsPct = baseDps > 0 and ((nextDps - baseDps) / baseDps * 100) or 0
+          local ehpPct = baseEhp > 0 and ((num(out.TotalEHP) - baseEhp) / baseEhp * 100) or 0
+          table.insert(marginalGains, {
+            key = p.key,
+            label = p.label,
+            category = p.category,
+            dpsDeltaPct = dpsPct,
+            ehpDeltaPct = ehpPct,
+          })
+        end
+
+        payload = {
+          skillName = skillName,
+          overall = {
+            combinedDps = num(o.CombinedDPS),
+            totalDps = num(o.TotalDPS),
+            totalDotDps = num(o.TotalDotDPS or o.TotalDot or o.TotalDotInstance),
+            averageHit = num(o.AverageDamage or o.AverageHit),
+            critChance = num(o.CritChance),
+            critMultiplier = num(o.CritMultiplier),
+            critEffect = num(o.CritEffect) > 0 and num(o.CritEffect) or 1,
+            hitChance = num(o.HitChance),
+            speed = num(o.Speed),
+            speedIncPct = sml and scfg and num(sml:Sum("INC", scfg, "Speed")) or 0,
+            speedMoreMult = sml and scfg and num(sml:More(scfg, "Speed")) or 1,
+            dpsMultiplier = num(o.DpsMultiplier) > 0 and num(o.DpsMultiplier) or 1,
+          },
+          stages = stages,
+          marginalGains = marginalGains,
+        }
+      end)
+      if not ok then
+        send_json({ id = req.id, ok = false, error = tostring(err) })
+      else
+        payload.id = req.id
+        payload.ok = true
+        send_json(payload)
+      end
     elseif req.action == "evaluate_xml" then
       local ok, err = pcall(function()
         loadBuildFromXML(req.xml or "", "Eval")
@@ -998,6 +1514,107 @@ while true do
         loadBuildFromXML(req.xml or "", "Mutate")
         apply_mutations(req.mutations)
         out_xml = build:SaveDB("xml") or (req.xml or "")
+      end)
+      if not ok then
+        send_json({ id = req.id, ok = false, error = tostring(err) })
+      else
+        local res = extract_calc_result()
+        res.id = req.id
+        res.ok = true
+        res.state = extract_build_state()
+        res.xml = out_xml
+        send_json(res)
+      end
+    elseif req.action == "import_character_json" then
+      local out_xml = ""
+      local ok, err = pcall(function()
+        loadBuildFromXML(req.baseXml or "", "CharacterImport")
+        runCallback("OnFrame")
+
+        local charData = req.character
+        if type(charData) == "table" and type(charData.character) == "table" then
+          charData = charData.character
+        end
+        if type(charData) ~= "table" then
+          error("无效的 GGG 角色 JSON 数据")
+        end
+
+        charData.name = charData.name or "Character"
+        charData.class = charData.class or "Witch"
+        charData.league = charData.league or "Standard"
+        charData.level = tonumber(charData.level) or 1
+
+        if build and build.latestTree and build.latestTree.internalAscendNameMap and build.latestTree.internalAscendNameMap[charData.class] then
+          charData.class = build.latestTree.internalAscendNameMap[charData.class].ascendClass.name
+        end
+
+        charData.passives = type(charData.passives) == "table" and charData.passives or {}
+        charData.passives.hashes = type(charData.passives.hashes) == "table" and charData.passives.hashes or {}
+        charData.passives.specialisations = type(charData.passives.specialisations) == "table" and charData.passives.specialisations or {}
+        charData.passives.skill_overrides = type(charData.passives.skill_overrides) == "table" and charData.passives.skill_overrides or {}
+        charData.passives.jewel_data = type(charData.passives.jewel_data) == "table" and charData.passives.jewel_data or {}
+        charData.passives.quest_stats = type(charData.passives.quest_stats) == "table" and charData.passives.quest_stats or {}
+        charData.jewels = type(charData.jewels) == "table" and charData.jewels or {}
+        charData.equipment = type(charData.equipment) == "table" and charData.equipment or {}
+        charData.skills = type(charData.skills) == "table" and charData.skills or {}
+
+        for idx, eqItem in ipairs(charData.equipment) do
+          if type(eqItem) == "table" then
+            if type(eqItem.id) ~= "string" or eqItem.id == "" then
+              eqItem.id = "import-eq-" .. tostring(idx)
+            end
+            eqItem.name = type(eqItem.name) == "string" and eqItem.name or ""
+            eqItem.typeLine = type(eqItem.typeLine) == "string" and eqItem.typeLine or ""
+            eqItem.ilvl = tonumber(eqItem.ilvl) or 80
+            eqItem.frameType = tonumber(eqItem.frameType) or 2
+          end
+        end
+        for idx, jewelItem in ipairs(charData.jewels) do
+          if type(jewelItem) == "table" then
+            if type(jewelItem.id) ~= "string" or jewelItem.id == "" then
+              jewelItem.id = "import-jewel-" .. tostring(idx)
+            end
+            jewelItem.name = type(jewelItem.name) == "string" and jewelItem.name or ""
+            jewelItem.typeLine = type(jewelItem.typeLine) == "string" and jewelItem.typeLine or ""
+            jewelItem.ilvl = tonumber(jewelItem.ilvl) or 80
+            jewelItem.frameType = tonumber(jewelItem.frameType) or 2
+          end
+        end
+        local function norm_skill(sk)
+          if type(sk) ~= "table" then return end
+          sk.typeLine = type(sk.typeLine) == "string" and sk.typeLine or ""
+          sk.properties = type(sk.properties) == "table" and sk.properties or {}
+          if type(sk.socketedItems) == "table" then
+            for _, sub in ipairs(sk.socketedItems) do
+              norm_skill(sub)
+            end
+          end
+        end
+        for _, sk in ipairs(charData.skills) do
+          norm_skill(sk)
+        end
+
+        if build.importTab and build.importTab.controls then
+          if build.importTab.controls.charImportTreeClearJewels then
+            build.importTab.controls.charImportTreeClearJewels.state = true
+          end
+          if build.importTab.controls.charImportItemsClearItems then
+            build.importTab.controls.charImportItemsClearItems.state = true
+          end
+          if build.importTab.controls.charImportItemsClearSkills then
+            build.importTab.controls.charImportItemsClearSkills.state = true
+          end
+          if build.importTab.controls.charImportItemsIgnoreWeaponSwap then
+            build.importTab.controls.charImportItemsIgnoreWeaponSwap.state = false
+          end
+        end
+
+        build.buildName = charData.name or build.buildName or "Character"
+        build.importTab:ImportPassiveTreeAndJewels(charData)
+        build.importTab:ImportItemsAndSkills(charData)
+        build.buildFlag = true
+        runCallback("OnFrame")
+        out_xml = build:SaveDB("xml") or (req.baseXml or "")
       end)
       if not ok then
         send_json({ id = req.id, ok = false, error = tostring(err) })

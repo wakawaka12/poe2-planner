@@ -2,7 +2,13 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import type { BuildMutations, BuildState, CalcResult } from '@poe2-planner/shared';
+import type {
+  BuildMutations,
+  BuildState,
+  CalcResult,
+  DamageAnalysisResult,
+  NodePowerResult
+} from '@poe2-planner/shared';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const WORKER_PKG_DIR = join(__dirname, '..');
@@ -20,6 +26,16 @@ export interface PobWorkerOptions {
 export interface InjectItemInput {
   slotName?: string;
   rawText: string;
+}
+
+export interface GemCatalogEntry {
+  description: string;
+  tagString: string;
+  pobGemId?: string;
+  gameId?: string;
+  variantId?: string;
+  grantedEffectId?: string;
+  isSupport?: boolean;
 }
 
 interface PendingRequest {
@@ -288,6 +304,14 @@ export class PobWorkerPool {
     return msg.ok === true && msg.pong === true;
   }
 
+  async getGemCatalog(): Promise<Record<string, GemCatalogEntry>> {
+    const { msg } = await this.sendRequest({ action: 'get_gem_catalog' });
+    if (msg.ok !== true || !msg.catalog || typeof msg.catalog !== 'object') {
+      return {};
+    }
+    return msg.catalog as Record<string, GemCatalogEntry>;
+  }
+
   async evaluateXml(xml: string, injectItem?: InjectItemInput): Promise<CalcResult> {
     const { msg, durationMs } = await this.sendRequest({
       action: 'evaluate_xml',
@@ -312,6 +336,92 @@ export class PobWorkerPool {
       mutations
     });
     return this.toCalcResult(msg, durationMs);
+  }
+
+  async importCharacterJson(
+    character: Record<string, unknown>,
+    baseXml?: string
+  ): Promise<CalcResult> {
+    const { msg, durationMs } = await this.sendRequest(
+      {
+        action: 'import_character_json',
+        character,
+        baseXml
+      },
+      20000
+    );
+    return this.toCalcResult(msg, durationMs);
+  }
+
+  async computeNodePower(xml: string, maxDist = 3): Promise<NodePowerResult> {
+    const { msg, durationMs } = await this.sendRequest(
+      { action: 'node_power', xml, maxDist },
+      20000
+    );
+    if (msg.ok !== true) {
+      return {
+        ok: false,
+        error: String(msg.error ?? 'Node power calculation failed'),
+        durationMs,
+        maxDist,
+        baseDps: 0,
+        baseEhp: 0,
+        evaluatedCount: 0,
+        nodes: []
+      };
+    }
+    return {
+      ok: true,
+      durationMs,
+      maxDist: Number(msg.maxDist ?? maxDist),
+      baseDps: Number(msg.baseDps ?? 0),
+      baseEhp: Number(msg.baseEhp ?? 0),
+      evaluatedCount: Number(msg.evaluatedCount ?? 0),
+      nodes: (Array.isArray(msg.nodes) ? msg.nodes : []) as NodePowerResult['nodes']
+    };
+  }
+
+  async analyzeDamage(xml: string): Promise<DamageAnalysisResult> {
+    const { msg, durationMs } = await this.sendRequest(
+      { action: 'damage_analysis', xml },
+      10000
+    );
+    if (msg.ok !== true) {
+      return {
+        ok: false,
+        error: String(msg.error ?? 'Damage analysis failed'),
+        durationMs,
+        skillName: '',
+        overall: {
+          combinedDps: 0,
+          totalDps: 0,
+          totalDotDps: 0,
+          averageHit: 0,
+          critChance: 0,
+          critMultiplier: 1,
+          critEffect: 1,
+          hitChance: 100,
+          speed: 0,
+          speedIncPct: 0,
+          speedMoreMult: 1,
+          dpsMultiplier: 1
+        },
+        stages: [],
+        marginalGains: [],
+        hints: []
+      };
+    }
+    return {
+      ok: true,
+      durationMs,
+      skillName: String(msg.skillName ?? ''),
+      overall: msg.overall as DamageAnalysisResult['overall'],
+      stages: (Array.isArray(msg.stages) ? msg.stages : []) as DamageAnalysisResult['stages'],
+      marginalGains: (Array.isArray(msg.marginalGains)
+        ? msg.marginalGains
+        : []) as DamageAnalysisResult['marginalGains'],
+      hints: []
+    };
   }
 
   async close(): Promise<void> {

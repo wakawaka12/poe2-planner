@@ -1,6 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowLeftRight,
   BookOpen,
   Check,
   ClipboardPaste,
@@ -13,12 +14,15 @@ import {
 import type {
   BuildMutations,
   BuildState,
+  CalcResult,
   EquippedItemState,
+  ItemCompareResult,
   ParsedItemResult,
   RuneMetaItem,
   UniqueItemTemplate
 } from '@poe2-planner/shared';
-import { parseZhTwItemApi } from '../api';
+import { compareItemApi, parseZhTwItemApi } from '../api';
+import { ItemCompareCard } from './ItemCompareCard';
 import {
   EXTRA_SLOT_LABELS_ZH,
   getModKindBadgeClass,
@@ -36,6 +40,8 @@ import {
 } from '../utils/search';
 
 interface EquipmentWorkbenchProps {
+  xml?: string;
+  calc?: CalcResult | null;
   buildState: BuildState | null;
   runesMeta: RuneMetaItem[];
   uniquesMeta: UniqueItemTemplate[];
@@ -114,6 +120,8 @@ function getSlotDisplayTitle(slot: EquippedItemState | undefined, termMode: Term
 }
 
 export function EquipmentWorkbench({
+  xml,
+  calc,
   buildState,
   runesMeta,
   uniquesMeta,
@@ -136,8 +144,14 @@ export function EquipmentWorkbench({
   const [runeQuery, setRuneQuery] = useState('');
   const [extraSocketUnlocked, setExtraSocketUnlocked] = useState<Record<string, boolean>>({});
 
-  // 传奇装备库搜索状态
+  // 传奇装备库搜索与换装对比状态
   const [uniqueQuery, setUniqueQuery] = useState('');
+  const [comparing, setComparing] = useState(false);
+  const [compareState, setCompareState] = useState<{
+    title: string;
+    rawText: string;
+    result: ItemCompareResult;
+  } | null>(null);
 
   // 剪贴板解析状态
   const [pasteText, setPasteText] = useState('');
@@ -174,8 +188,27 @@ export function EquipmentWorkbench({
     setSelectedSlot(slotName);
     setEditingSocketIdx(null);
     setRuneQuery('');
+    setCompareState(null);
     if (slotName === 'Weapon 1' || slotName === 'Weapon 2') setWeaponSet(1);
     if (slotName === 'Weapon 1 Swap' || slotName === 'Weapon 2 Swap') setWeaponSet(2);
+  };
+
+  const handleCompareCandidate = async (title: string, rawText: string) => {
+    if (!xml) return;
+    setComparing(true);
+    setParseError('');
+    try {
+      const res = await compareItemApi(xml, rawText, selectedSlot);
+      if (!res.ok) {
+        setParseError(res.error || '装备对比计算失败');
+      } else {
+        setCompareState({ title, rawText, result: res });
+      }
+    } catch (err) {
+      setParseError((err as Error).message);
+    } finally {
+      setComparing(false);
+    }
   };
 
   // 当前槽位适用的全部传奇装备（426 件按槽位自动过滤）
@@ -589,6 +622,22 @@ export function EquipmentWorkbench({
 
         {/* 右侧主体滚动区 */}
         <div className="flex-1 overflow-y-auto p-3 space-y-3">
+          {compareState && calc && (
+            <ItemCompareCard
+              currentCalc={calc}
+              compare={compareState.result}
+              title={compareState.title}
+              loading={loading}
+              onEquip={() => {
+                const rawText = compareState.rawText;
+                setCompareState(null);
+                onMutate({
+                  equipItem: { slotName: selectedSlot, rawText }
+                });
+              }}
+              onClose={() => setCompareState(null)}
+            />
+          )}
           {/* Tab 1: 当前详情与逐孔位符文编辑器 */}
           {inspectorTab === 'detail' && (
             <>
@@ -990,18 +1039,35 @@ export function EquipmentWorkbench({
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        disabled={loading}
-                        onClick={() =>
-                          onMutate({
-                            equipItem: { slotName: selectedSlot, rawText: u.rawTemplate }
-                          })
-                        }
-                        className="shrink-0 px-2.5 py-1 text-xs font-medium bg-[#E07A3E] text-[#0B0C0A] hover:bg-[#f08b4f] disabled:opacity-40 cursor-pointer"
-                      >
-                        穿戴
-                      </button>
+                      <div className="shrink-0 flex flex-col gap-1">
+                        <button
+                          type="button"
+                          disabled={loading}
+                          onClick={() => {
+                            setCompareState(null);
+                            onMutate({
+                              equipItem: { slotName: selectedSlot, rawText: u.rawTemplate }
+                            });
+                          }}
+                          className="px-2.5 py-1 text-xs font-medium bg-[#E07A3E] text-[#0B0C0A] hover:bg-[#f08b4f] disabled:opacity-40 cursor-pointer"
+                        >
+                          穿戴
+                        </button>
+                        <button
+                          type="button"
+                          disabled={comparing || !xml}
+                          onClick={() =>
+                            void handleCompareCandidate(
+                              formatTerm(u.nameZhTw, termMode) || u.name,
+                              u.rawTemplate
+                            )
+                          }
+                          className="px-2 py-0.5 text-[11px] border border-[#FFB800]/60 bg-[#171A15] text-[#FFB800] hover:border-[#FFB800] disabled:opacity-40 cursor-pointer flex items-center justify-center gap-1"
+                        >
+                          <ArrowLeftRight className="w-3 h-3" />
+                          对比
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -1037,24 +1103,43 @@ export function EquipmentWorkbench({
                   const pasted = e.clipboardData.getData('text');
                   if (pasted) setTimeout(() => void handleParsePaste(pasted), 20);
                 }}
-                placeholder="在游戏内对装备按 Ctrl+C 后直接 Ctrl+V 粘贴到此处..."
+                placeholder="支持游戏内繁/简中 Ctrl+C 或市集英文复制文本，直接 Ctrl+V 粘贴..."
                 className="w-full bg-[#111310] border border-[#252922] p-2.5 text-xs text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none focus:border-[#FFB800]"
               />
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   disabled={parsing || !pasteText.trim()}
                   onClick={() => void handleParsePaste(pasteText)}
                   className="flex-1 py-1.5 text-xs bg-[#171A15] border border-[#363C31] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-40 cursor-pointer"
                 >
-                  {parsing ? '解析中...' : '解析繁中词条'}
+                  {parsing ? '解析中...' : '解析词条'}
+                </button>
+                <button
+                  type="button"
+                  disabled={comparing || !parsedPreview || !xml}
+                  onClick={() =>
+                    parsedPreview &&
+                    void handleCompareCandidate(
+                      formatTerm(
+                        parsedPreview.nameZhTw || parsedPreview.baseNameZhTw,
+                        termMode
+                      ) || parsedPreview.baseNameEn,
+                      parsedPreview.englishItemText
+                    )
+                  }
+                  className="px-3 py-1.5 text-xs bg-[#171A15] border border-[#FFB800]/60 text-[#FFB800] hover:border-[#FFB800] disabled:opacity-40 cursor-pointer flex items-center gap-1"
+                >
+                  <ArrowLeftRight className="w-3.5 h-3.5" />
+                  对比
                 </button>
                 <button
                   type="button"
                   disabled={loading || !parsedPreview}
                   onClick={() => {
                     if (!parsedPreview) return;
+                    setCompareState(null);
                     onMutate({
                       equipItem: {
                         slotName: selectedSlot,

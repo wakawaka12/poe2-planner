@@ -69,7 +69,7 @@ export interface ParsedModLine {
   rawZhTw: string;
   englishText: string;
   statRef: string;
-  tag?: 'implicit' | 'enchant' | 'rune' | 'fractured' | 'crafted' | 'desecrated';
+  tag?: 'implicit' | 'enchant' | 'rune' | 'fractured' | 'crafted' | 'desecrated' | 'mutated';
   values: number[];
 }
 
@@ -124,6 +124,76 @@ export interface GemState {
   enabled: boolean;
   isSupport: boolean;
   icon?: string;
+  description?: string;
+  descriptionZhTw?: string;
+  tagString?: string;
+  tagsZhTw?: string[];
+  statLines?: string[];
+  statLinesZhTw?: string[];
+  qualityStatLines?: string[];
+  qualityStatLinesZhTw?: string[];
+}
+
+export interface ActiveSkillDamageBreakdown {
+  physical: number;
+  fire: number;
+  cold: number;
+  lightning: number;
+  chaos: number;
+}
+
+export interface ActiveSkillCalcDetails {
+  activeIndex: number;
+  name: string;
+  nameZhTw?: string;
+  icon?: string;
+  triggeredBy?: string;
+  triggeredByZhTw?: string;
+  isAttack: boolean;
+  isSpell: boolean;
+  isCurse: boolean;
+  isMinion: boolean;
+  hasReservation: boolean;
+  showAverage: boolean;
+  totalDps: number;
+  combinedDps: number;
+  hitAverage: number;
+  critChance: number;
+  critMultiplier: number;
+  speed: number;
+  hitChance: number;
+  igniteDps: number;
+  bleedDps: number;
+  poisonDps: number;
+  totalDotDps: number;
+  damageBreakdown?: ActiveSkillDamageBreakdown;
+  manaCost: number;
+  manaPerSecondCost: number;
+  lifeCost: number;
+  lifePerSecondCost: number;
+  esCost: number;
+  rageCost: number;
+  spiritReserved: number;
+  spiritReservedPercent: number;
+  manaReserved: number;
+  manaReservedPercent: number;
+  lifeReserved: number;
+  lifeReservedPercent: number;
+  cooldown: number;
+  duration: number;
+  aoeRadiusMetres: number;
+  projectileCount: number;
+  curseDelay: number;
+  supportNames: string[];
+  supportNamesZhTw?: string[];
+  description?: string;
+  descriptionZhTw?: string;
+  tagString?: string;
+  tagsZhTw?: string[];
+  statLines?: string[];
+  statLinesZhTw?: string[];
+  qualityStatLines?: string[];
+  qualityStatLinesZhTw?: string[];
 }
 
 export interface SkillGroupState {
@@ -132,7 +202,9 @@ export interface SkillGroupState {
   label: string;
   mainActiveSkill: number;
   slot?: string;
+  source?: string;
   gems: GemState[];
+  activeSkills?: ActiveSkillCalcDetails[];
 }
 
 export type ItemModKind =
@@ -242,6 +314,120 @@ export interface UniqueItemTemplate {
   previewMods: string[];
 }
 
+export type EnemyBossPreset = 'None' | 'Boss' | 'Pinnacle' | 'Uber';
+
+export interface BuildConfigState {
+  enemyIsBoss: EnemyBossPreset;
+  enemyLevel?: number;
+  usePowerCharges: boolean;
+  overridePowerCharges?: number;
+  useFrenzyCharges: boolean;
+  overrideFrenzyCharges?: number;
+  useEnduranceCharges: boolean;
+  overrideEnduranceCharges?: number;
+  conditionCritRecently: boolean;
+  conditionKilledRecently: boolean;
+  conditionBeenHitRecently: boolean;
+  conditionLeeching: boolean;
+  conditionLowLife: boolean;
+  conditionFullLife: boolean;
+  conditionFullEnergyShield: boolean;
+  multiplierNearbyEnemies?: number;
+  conditionEnemyShocked: boolean;
+  conditionShockEffect?: number;
+  conditionEnemyChilled: boolean;
+  conditionEnemyFrozen: boolean;
+  conditionEnemyIgnited: boolean;
+  conditionEnemyBleeding: boolean;
+  conditionEnemyPoisoned: boolean;
+  conditionEnemyIntimidated: boolean;
+  conditionEnemyUnnerved: boolean;
+  conditionEnemyCoveredInAsh: boolean;
+  conditionEnemyFireExposure: boolean;
+  conditionEnemyColdExposure: boolean;
+  conditionEnemyLightningExposure: boolean;
+  customMods: string;
+}
+
+export interface NodePowerItem {
+  id: number;
+  dist: number;
+  dpsDelta: number;
+  dpsDeltaPct: number;
+  ehpDelta: number;
+  ehpDeltaPct: number;
+  dpsPerPointPct: number;
+  ehpPerPointPct: number;
+  lifeDelta: number;
+  esDelta: number;
+}
+
+export interface NodePowerResult {
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  maxDist: number;
+  baseDps: number;
+  baseEhp: number;
+  evaluatedCount: number;
+  nodes: NodePowerItem[];
+}
+
+export interface DamageTypeMultiplierStage {
+  type: 'Physical' | 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
+  baseMin: number;
+  baseMax: number;
+  summedMin: number;
+  summedMax: number;
+  incPct: number;
+  moreMult: number;
+  hitAvg: number;
+  combinedAvg: number;
+}
+
+export interface MarginalGainItem {
+  key: string;
+  label: string;
+  category: 'offence' | 'defence';
+  dpsDeltaPct: number;
+  ehpDeltaPct: number;
+}
+
+export interface DamageAnalysisResult {
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  skillName: string;
+  skillNameZhTw?: string;
+  overall: {
+    combinedDps: number;
+    totalDps: number;
+    totalDotDps: number;
+    averageHit: number;
+    critChance: number;
+    critMultiplier: number;
+    critEffect: number;
+    hitChance: number;
+    speed: number;
+    speedIncPct: number;
+    speedMoreMult: number;
+    dpsMultiplier: number;
+  };
+  stages: DamageTypeMultiplierStage[];
+  marginalGains: MarginalGainItem[];
+  hints: string[];
+}
+
+export interface ItemCompareResult {
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  slotName: string;
+  candidateLabel?: string;
+  offence: OffenceStats;
+  defence: DefenceStats;
+}
+
 export interface BuildState {
   className: string;
   classNameZhTw?: string;
@@ -249,10 +435,13 @@ export interface BuildState {
   ascendClassNameZhTw?: string;
   level: number;
   mainSocketGroup: number;
+  config?: BuildConfigState;
   tree: {
     nodes: number[];
     weaponSet1Nodes: number[];
     weaponSet2Nodes: number[];
+    alternateStartNodes?: number[];
+    disconnectedAllowedNodes?: number[];
   };
   skills: SkillGroupState[];
   items: EquippedItemState[];
@@ -264,6 +453,8 @@ export interface BuildMutations {
   className?: string;
   ascendClassName?: string;
   mainSocketGroup?: number;
+  mainActiveSkill?: { groupIndex: number; activeIndex: number };
+  config?: Partial<BuildConfigState>;
   tree?: {
     nodes: number[];
     weaponSet1Nodes?: number[];
@@ -298,6 +489,78 @@ export interface CalcResult {
   state?: BuildState;
   xml?: string;
   rawOutput?: Record<string, number | string>;
+  importMeta?: {
+    sourceFormat: 'build' | 'xml' | 'pob_code' | 'url' | 'poe_account';
+    buildName?: string;
+    characterName?: string;
+    league?: string;
+    warnings?: string[];
+  };
+}
+
+export interface PoeAccountProfile {
+  uuid?: string;
+  name: string;
+  realm?: string;
+  guild?: string;
+}
+
+export interface PoeAccountStatus {
+  configured: boolean;
+  connected: boolean;
+  needsReauth?: boolean;
+  clientIdPreview?: string;
+  redirectUri: string;
+  scopes: string[];
+  profile?: PoeAccountProfile;
+  boundAt?: string;
+  lastSyncAt?: string;
+  expiresAt?: string;
+  error?: string;
+  oauthApplicationEmail: string;
+}
+
+export interface PoeCharacterSummary {
+  id?: string;
+  name: string;
+  realm: string;
+  className: string;
+  classNameZhTw?: string;
+  league: string;
+  level: number;
+  experience?: number;
+  current?: boolean;
+}
+
+export type BuildHistorySource =
+  | 'build'
+  | 'xml'
+  | 'pob_code'
+  | 'url'
+  | 'poe_account'
+  | 'sample'
+  | 'blank'
+  | 'snapshot';
+
+export interface BuildHistorySummary {
+  id: string;
+  title: string;
+  sourceFormat: BuildHistorySource;
+  className: string;
+  classNameZhTw?: string;
+  ascendClassName: string;
+  ascendClassNameZhTw?: string;
+  level: number;
+  mainSkillName?: string;
+  mainSkillNameZhTw?: string;
+  totalDps: number;
+  effectiveHitPool: number;
+  nodeCount: number;
+  skillCount: number;
+  itemCount: number;
+  pinned?: boolean;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface TreeStatLine {
@@ -366,6 +629,8 @@ export interface GemMetaItem {
   category: string;
   isSupport: boolean;
   icon?: string;
+  descriptionZhTw?: string;
+  tagsZhTw?: string[];
 }
 
 /**

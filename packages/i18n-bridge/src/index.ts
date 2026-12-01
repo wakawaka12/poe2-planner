@@ -373,16 +373,55 @@ const ITEM_CLASS_ZH_TO_EN: Record<string, string> = {
   護符: 'Charms'
 };
 
+const ITEM_CLASS_EN_TO_ZH: Record<string, string> = (() => {
+  const map: Record<string, string> = {};
+  for (const [zh, en] of Object.entries(ITEM_CLASS_ZH_TO_EN)) {
+    map[en.toLowerCase()] = zh;
+    if (en.endsWith('s') && en.toLowerCase() !== 'staves' && en.toLowerCase() !== 'quarterstaves') {
+      map[en.slice(0, -1).toLowerCase()] = zh;
+    }
+  }
+  map['wand'] = '法杖';
+  map['staff'] = '長杖';
+  map['quarterstaff'] = '細杖';
+  map['sceptre'] = '權杖';
+  map['focus'] = '法器';
+  map['body armour'] = '胸甲';
+  return map;
+})();
+
+const ITEM_CLASS_ZH_ALIAS: Record<string, string> = {
+  ...ITEM_CLASS_ZH_TO_EN,
+  单手剑: 'One Hand Swords',
+  双手剑: 'Two Hand Swords',
+  单手斧: 'One Hand Axes',
+  双手斧: 'Two Hand Axes',
+  单手锤: 'One Hand Maces',
+  双手锤: 'Two Hand Maces',
+  细杖: 'Quarterstaves',
+  长杖: 'Staves',
+  权杖: 'Sceptres',
+  弩: 'Crossbows',
+  盾: 'Shields',
+  护身符: 'Amulets',
+  腰带: 'Belts',
+  珠宝: 'Jewels',
+  生命药剂: 'Life Flasks',
+  魔力药剂: 'Mana Flasks',
+  护符: 'Charms'
+};
+
 type ModTag = ParsedModLine['tag'];
 
 function extractModTag(line: string): { clean: string; tag?: ModTag } {
   const tagMap: Array<[RegExp, ModTag]> = [
-    [/\s*\((?:implicit|固定詞綴)\)\s*$/i, 'implicit'],
-    [/\s*\((?:enchant|附魔|汙染附魔)\)\s*$/i, 'enchant'],
+    [/\s*\((?:implicit|固定詞綴|固定词缀)\)\s*$/i, 'implicit'],
+    [/\s*\((?:enchant|附魔|汙染附魔|污染附魔)\)\s*$/i, 'enchant'],
     [/\s*\((?:rune|符文)\)\s*$/i, 'rune'],
     [/\s*\((?:fractured|已破裂)\)\s*$/i, 'fractured'],
-    [/\s*\((?:crafted|已工藝)\)\s*$/i, 'crafted'],
-    [/\s*\((?:desecrated|已褻瀆)\)\s*$/i, 'desecrated']
+    [/\s*\((?:crafted|已工藝|已工艺)\)\s*$/i, 'crafted'],
+    [/\s*\((?:desecrated|已褻瀆|已亵渎)\)\s*$/i, 'desecrated'],
+    [/\s*\((?:mutated|已突變|已突变)\)\s*$/i, 'mutated']
   ];
 
   let clean = line.trim();
@@ -401,9 +440,20 @@ function extractModTag(line: string): { clean: string; tag?: ModTag } {
     .replace(/\s*\(augmented\)\s*$/i, '')
     .replace(/\s*\(unscalable\)\s*$/i, '')
     .replace(/\s*—\s*無法變動的值\s*$/, '')
+    .replace(/\s*—\s*无法变动的值\s*$/, '')
     .trim();
 
   return { clean, tag };
+}
+
+function applyPobTagPrefix(text: string, tag?: ModTag): string {
+  if (tag === 'enchant') return `{enchant}${text}`;
+  if (tag === 'rune') return `{rune}${text}`;
+  if (tag === 'fractured') return `{fractured}${text}`;
+  if (tag === 'crafted') return `{crafted}${text}`;
+  if (tag === 'desecrated') return `{desecrated}${text}`;
+  if (tag === 'mutated') return `{mutated}${text}`;
+  return text;
 }
 
 function formatEnglishModFromRef(
@@ -424,12 +474,7 @@ function formatEnglishModFromRef(
     text = `+${text}`;
   }
 
-  if (tag === 'implicit') return `${text} (implicit)`;
-  if (tag === 'enchant') return `${text} (enchant)`;
-  if (tag === 'rune') return `{enchant}{rune}${text}`;
-  if (tag === 'fractured') return `{fractured}${text}`;
-  if (tag === 'crafted') return `{crafted}${text}`;
-  return text;
+  return applyPobTagPrefix(text, tag);
 }
 
 function matchStatLine(
@@ -513,20 +558,110 @@ function lookupItemEn(nameZhTw: string, index: DictionaryIndex): ItemEntry | und
   );
 }
 
+const EN_MOD_PREFIX_RE =
+  /^(?:Bonded:|Allocates |Limited to:|Radius:|Only affects |Passives in Radius|Can Allocate |Socketed |Cannot |Your |You |Skills |Attacks |Spells |Hits |Critical |Always |Never |All |Enemies |Minions |Projectiles |Deal |Gain |Take |Trigger |While |When |If |On |Has |Immune |Unaffected |Adds |Causes |Inflicts |Converts |Recovers |Recover )/i;
+
+const EN_BOILERPLATE_RE =
+  /^(?:Place into an allocated Jewel Socket|Right click to drink|Can only hold charges|Shift click to unstack|This item can be anointed|Unidentified|Split|Shaper Item|Elder Item|Fractured Item|Synthesised Item|Mirrored Item|Note:|Talisman Tier:)/i;
+
+function matchEnglishStatLine(
+  rawLine: string,
+  index: DictionaryIndex
+): ParsedModLine | null {
+  const { clean, tag } = extractModTag(rawLine);
+  if (!clean || /[\u3400-\u9fff]/.test(clean) || EN_BOILERPLATE_RE.test(clean)) {
+    return null;
+  }
+
+  // 处理 Grants Skill: Level 19 Mana Drain
+  const grantsMatch = clean.match(/^Grants\s+Skill:\s*(.+)$/i);
+  if (grantsMatch) {
+    const normalizedEn = `Grants Skill: ${grantsMatch[1].trim()}`;
+    const zh = translateSingleLineEnToZhTw(normalizedEn, index);
+    return {
+      rawZhTw: zh.translated ? zh.text : normalizedEn,
+      englishText: normalizedEn,
+      statRef: normalizedEn,
+      tag: 'implicit',
+      values: []
+    };
+  }
+
+  const zhHit = translateSingleLineEnToZhTw(clean, index);
+  const looksLikeMod =
+    zhHit.translated ||
+    /\d/.test(clean) ||
+    Boolean(tag) ||
+    EN_MOD_PREFIX_RE.test(clean);
+  if (!looksLikeMod) {
+    return null;
+  }
+
+  const values: number[] = [];
+  clean.replace(/([+-]?\d+(?:\.\d+)?)/g, (m) => {
+    values.push(Number(m));
+    return '#';
+  });
+
+  return {
+    rawZhTw: zhHit.translated ? zhHit.text : clean,
+    englishText: applyPobTagPrefix(clean, tag),
+    statRef: clean,
+    tag,
+    values
+  };
+}
+
+function shouldSkipDisplayPropertyLine(
+  cleanRaw: string,
+  cs: DictionaryIndex['bundle']['clientStrings']
+): boolean {
+  const zhPrefixes = [
+    cs.REQUIREMENTS,
+    '需求:',
+    '等級:',
+    '等级:',
+    '力量:',
+    '敏捷:',
+    '智慧:',
+    cs.PHYSICAL_DAMAGE,
+    cs.ELEMENTAL_DAMAGE,
+    cs.LIGHTNING_DAMAGE,
+    cs.COLD_DAMAGE,
+    cs.FIRE_DAMAGE,
+    cs.CRIT_CHANCE,
+    cs.ATTACK_SPEED,
+    cs.ARMOUR,
+    cs.EVASION,
+    cs.ENERGY_SHIELD,
+    cs.BLOCK_CHANCE,
+    cs.CHARM_SLOTS,
+    cs.BASE_SPIRIT
+  ].filter(Boolean);
+  if (zhPrefixes.some((p) => cleanRaw.startsWith(p))) {
+    return true;
+  }
+
+  return /^(?:Requirements:|Level:|Str:|Dex:|Int:|Strength:|Dexterity:|Intelligence:|Physical Damage:|Elemental Damage:|Fire Damage:|Cold Damage:|Lightning Damage:|Chaos Damage:|Critical (?:Hit|Strike) Chance:|Attacks per Second:|Weapon Range:|Armour:|Evasion(?: Rating)?:|Energy Shield:|Block Chance:|Chance to Block:|Spirit:|Charm Slots:|Reload Time:|Requires |Unidentified$|Split$|Note:)/i.test(
+    cleanRaw
+  );
+}
+
 /**
- * 解析国际服繁中客户端 Ctrl+C 复制的装备文本，还原为 PoB2 可直接载入的英文 Item 文本
+ * 统一解析 PoE2 装备剪贴板文本（同时兼容国际服繁/简中 Ctrl+C 与英文 Trade 市集复制文本），
+ * 还原为 PoB2 可直接载入并参与计算的英文 Item 文本与中文词条预览
  */
 export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedItemResult {
   const cs = index.bundle.clientStrings;
   const sections = rawText
     .replace(/\r\n/g, '\n')
     .trim()
-    .split(/\n-{4,}\n/)
+    .split(/\n-{4,}(?:\n|$)/)
     .map((s) =>
       s
         .split('\n')
         .map((l) => l.trim())
-        .filter(Boolean)
+        .filter((l) => Boolean(l) && !/^-{4,}$/.test(l))
     )
     .filter((s) => s.length > 0);
 
@@ -542,39 +677,87 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
   const nameLines: string[] = [];
 
   for (const line of headerLines) {
-    if (line.startsWith(cs.ITEM_CLASS)) {
-      itemClassZhTw = line.slice(cs.ITEM_CLASS.length).trim();
-      itemClassEn = ITEM_CLASS_ZH_TO_EN[itemClassZhTw] ?? itemClassZhTw;
-    } else if (line.startsWith(cs.RARITY)) {
-      const rVal = line.slice(cs.RARITY.length).trim();
-      if (rVal === cs.RARITY_NORMAL || rVal === '普通') rarity = 'NORMAL';
-      else if (rVal === cs.RARITY_MAGIC) rarity = 'MAGIC';
-      else if (rVal === cs.RARITY_RARE) rarity = 'RARE';
-      else if (rVal === cs.RARITY_UNIQUE) rarity = 'UNIQUE';
+    if (line.startsWith(cs.ITEM_CLASS) || /^物品[種种][類类]\s*:/.test(line)) {
+      const val = line.includes(':') ? line.split(':').slice(1).join(':').trim() : '';
+      itemClassZhTw = val;
+      itemClassEn = ITEM_CLASS_ZH_ALIAS[val] ?? val;
+    } else if (/^Item Class\s*:/i.test(line)) {
+      const val = line.replace(/^Item Class\s*:/i, '').trim();
+      itemClassEn = val;
+      itemClassZhTw = ITEM_CLASS_EN_TO_ZH[val.toLowerCase()] ?? val;
+    } else if (line.startsWith(cs.RARITY) || /^稀有度\s*:/.test(line)) {
+      const rVal = line.includes(':') ? line.split(':').slice(1).join(':').trim() : '';
+      const rLow = rVal.toLowerCase();
+      if (rLow === 'normal' || rVal === cs.RARITY_NORMAL || rVal === '普通') rarity = 'NORMAL';
+      else if (rLow === 'magic' || rVal === cs.RARITY_MAGIC || rVal === '魔法') rarity = 'MAGIC';
+      else if (rLow === 'rare' || rVal === cs.RARITY_RARE || rVal === '稀有') rarity = 'RARE';
+      else if (
+        rLow === 'unique' ||
+        rVal === cs.RARITY_UNIQUE ||
+        rVal === '傳奇' ||
+        rVal === '传奇'
+      ) {
+        rarity = 'UNIQUE';
+      }
+    } else if (/^Rarity\s*:/i.test(line)) {
+      const rVal = line.replace(/^Rarity\s*:/i, '').trim();
+      const rLow = rVal.toLowerCase();
+      if (rLow === 'normal') rarity = 'NORMAL';
+      else if (rLow === 'magic') rarity = 'MAGIC';
+      else if (rLow === 'rare') rarity = 'RARE';
+      else if (rLow === 'unique') rarity = 'UNIQUE';
     } else {
       nameLines.push(line);
     }
   }
 
+  const containsCjk = (s: string) => /[\u3400-\u9fff]/.test(s);
+
   if (rarity === 'UNIQUE' && nameLines.length >= 2) {
-    nameZhTw = nameLines[0];
-    baseNameZhTw = nameLines[1];
-    const uniqueEntry = lookupItemEn(nameZhTw, index);
-    const baseEntry = lookupItemEn(baseNameZhTw, index);
-    nameEn = uniqueEntry?.refName ?? nameZhTw;
-    baseNameEn = baseEntry?.refName ?? uniqueEntry?.unique?.base ?? baseNameZhTw;
+    const rawTitle = nameLines[0];
+    const rawBase = nameLines[1];
+    if (!containsCjk(rawTitle) && !containsCjk(rawBase)) {
+      nameEn = rawTitle;
+      baseNameEn = rawBase;
+      nameZhTw = translateNameEnToZhTw(nameEn, index);
+      baseNameZhTw = translateNameEnToZhTw(baseNameEn, index);
+    } else {
+      nameZhTw = rawTitle;
+      baseNameZhTw = rawBase;
+      const uniqueEntry = lookupItemEn(nameZhTw, index);
+      const baseEntry = lookupItemEn(baseNameZhTw, index);
+      nameEn = uniqueEntry?.refName ?? nameZhTw;
+      baseNameEn = baseEntry?.refName ?? uniqueEntry?.unique?.base ?? baseNameZhTw;
+    }
   } else if (rarity === 'RARE' && nameLines.length >= 2) {
-    nameZhTw = nameLines[0];
-    baseNameZhTw = nameLines[1];
-    const baseEntry = lookupItemEn(baseNameZhTw, index);
-    nameEn = 'Imported Rare';
-    baseNameEn = baseEntry?.refName ?? baseNameZhTw;
+    const rawTitle = nameLines[0];
+    const rawBase = nameLines[1];
+    if (!containsCjk(rawBase)) {
+      nameEn = !containsCjk(rawTitle) ? rawTitle : 'Imported Rare';
+      baseNameEn = rawBase;
+      nameZhTw = containsCjk(rawTitle) ? rawTitle : rawTitle;
+      baseNameZhTw = translateNameEnToZhTw(baseNameEn, index);
+    } else {
+      nameZhTw = rawTitle;
+      baseNameZhTw = rawBase;
+      const baseEntry = lookupItemEn(baseNameZhTw, index);
+      nameEn = 'Imported Rare';
+      baseNameEn = baseEntry?.refName ?? baseNameZhTw;
+    }
   } else if (nameLines.length >= 1) {
-    baseNameZhTw = nameLines[nameLines.length - 1];
-    nameZhTw = baseNameZhTw;
-    const baseEntry = lookupItemEn(baseNameZhTw, index);
-    baseNameEn = baseEntry?.refName ?? baseNameZhTw;
-    nameEn = baseNameEn;
+    const rawBase = nameLines[nameLines.length - 1];
+    if (!containsCjk(rawBase)) {
+      baseNameEn = rawBase;
+      nameEn = rawBase;
+      baseNameZhTw = translateNameEnToZhTw(baseNameEn, index);
+      nameZhTw = baseNameZhTw;
+    } else {
+      baseNameZhTw = rawBase;
+      nameZhTw = baseNameZhTw;
+      const baseEntry = lookupItemEn(baseNameZhTw, index);
+      baseNameEn = baseEntry?.refName ?? baseNameZhTw;
+      nameEn = baseNameEn;
+    }
   }
 
   const outLines: string[] = [];
@@ -594,25 +777,28 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
   let corruptedLine = '';
   let mirroredLine = '';
 
+  const runeLines: string[] = [];
+  const enchantLines: string[] = [];
   const implicitLines: string[] = [];
   const explicitLines: string[] = [];
 
   for (let i = 1; i < sections.length; i++) {
     for (const rawLine of sections[i]) {
       const cleanRaw = rawLine.replace(/\s*\(augmented\)\s*$/i, '').trim();
+      if (!cleanRaw) continue;
 
-      if (cleanRaw.startsWith(cs.ITEM_LEVEL)) {
-        const ilvl = cleanRaw.slice(cs.ITEM_LEVEL.length).trim();
+      if (cleanRaw.startsWith(cs.ITEM_LEVEL) || /^物品[等]?[級级]\s*:/i.test(cleanRaw) || /^Item Level\s*:/i.test(cleanRaw)) {
+        const ilvl = cleanRaw.split(':').slice(1).join(':').trim();
         itemLevelLine = `Item Level: ${ilvl}`;
         continue;
       }
-      if (cleanRaw.startsWith(cs.QUALITY)) {
-        const q = cleanRaw.slice(cs.QUALITY.length).trim();
-        qualityLine = `Quality: ${q.replace(/^\+?/, '').replace(/%$/, '')}`;
+      if (cleanRaw.startsWith(cs.QUALITY) || /^品[質质]\s*:/.test(cleanRaw) || /^Quality\s*:/i.test(cleanRaw)) {
+        const q = cleanRaw.split(':').slice(1).join(':').trim();
+        qualityLine = `Quality: ${q.replace(/^\+?/, '').replace(/%$/, '').trim()}`;
         continue;
       }
-      if (cleanRaw.startsWith(cs.SOCKETS)) {
-        const s = cleanRaw.slice(cs.SOCKETS.length).trim();
+      if (cleanRaw.startsWith(cs.SOCKETS) || /^插槽\s*:/.test(cleanRaw) || /^Sockets\s*:/i.test(cleanRaw)) {
+        const s = cleanRaw.split(':').slice(1).join(':').trim();
         const socketTokens = s.match(/S/gi);
         if (socketTokens && socketTokens.length > 0) {
           socketsLine = `Sockets: ${socketTokens.map(() => 'S').join(' ')}`;
@@ -621,59 +807,81 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
         }
         continue;
       }
-      if (cleanRaw === cs.CORRUPTED) {
+      if (
+        cleanRaw === cs.CORRUPTED ||
+        cleanRaw === '已汙染' ||
+        cleanRaw === '已污染' ||
+        /^Corrupted$/i.test(cleanRaw)
+      ) {
         corruptedLine = 'Corrupted';
         continue;
       }
-      if (cleanRaw === cs.MIRRORED) {
+      if (
+        cleanRaw === cs.MIRRORED ||
+        cleanRaw === '已複製' ||
+        cleanRaw === '已复制' ||
+        /^Mirrored$/i.test(cleanRaw)
+      ) {
         mirroredLine = 'Mirrored';
         continue;
       }
 
-      // 跳过纯属性显示行（PoB 会根据底材与词缀自行计算面板，或需求提示行）
-      if (
-        cleanRaw.startsWith(cs.REQUIREMENTS) ||
-        cleanRaw.startsWith('等級:') ||
-        cleanRaw.startsWith('力量:') ||
-        cleanRaw.startsWith('敏捷:') ||
-        cleanRaw.startsWith('智慧:') ||
-        cleanRaw.startsWith(cs.PHYSICAL_DAMAGE) ||
-        cleanRaw.startsWith(cs.ELEMENTAL_DAMAGE) ||
-        cleanRaw.startsWith(cs.LIGHTNING_DAMAGE) ||
-        cleanRaw.startsWith(cs.COLD_DAMAGE) ||
-        cleanRaw.startsWith(cs.FIRE_DAMAGE) ||
-        cleanRaw.startsWith(cs.CRIT_CHANCE) ||
-        cleanRaw.startsWith(cs.ATTACK_SPEED) ||
-        cleanRaw.startsWith(cs.ARMOUR) ||
-        cleanRaw.startsWith(cs.EVASION) ||
-        cleanRaw.startsWith(cs.ENERGY_SHIELD) ||
-        cleanRaw.startsWith(cs.BLOCK_CHANCE) ||
-        cleanRaw.startsWith(cs.CHARM_SLOTS) ||
-        cleanRaw.startsWith(cs.BASE_SPIRIT)
-      ) {
+      if (shouldSkipDisplayPropertyLine(cleanRaw, cs)) {
         continue;
       }
 
-      // 传奇风味文字段落一般不含有数字或模板，先尝试词缀解析
-      const parsed = matchStatLine(rawLine, index);
+      // 处理繁/简中 賦予技能: 等級 X <技能名>
+      const zhGrants = cleanRaw.match(/^[賦赋]予技能\s*[:：]\s*[等][級级]\s*(\d+)\s+(.+)$/);
+      if (zhGrants) {
+        const lv = zhGrants[1];
+        const skillZh = zhGrants[2].trim();
+        const gemEntry = lookupItemEn(skillZh, index);
+        const skillEn = gemEntry?.refName ?? skillZh;
+        const grantsEn = `Grants Skill: Level ${lv} ${skillEn}`;
+        parsedMods.push({
+          rawZhTw: cleanRaw,
+          englishText: grantsEn,
+          statRef: grantsEn,
+          tag: 'implicit',
+          values: [Number(lv)]
+        });
+        implicitLines.push(grantsEn);
+        continue;
+      }
+
+      // 优先走繁中模板词库解析；未命中且为英文市集/英文客户端词缀则直通 PoB2 并附中文译名预览
+      const parsed =
+        matchStatLine(rawLine, index) ??
+        (!containsCjk(cleanRaw) ? matchEnglishStatLine(rawLine, index) : null);
       if (parsed) {
         parsedMods.push(parsed);
-        if (parsed.tag === 'implicit' || parsed.tag === 'enchant') {
+        if (parsed.tag === 'rune') {
+          runeLines.push(parsed.englishText);
+        } else if (parsed.tag === 'enchant') {
+          enchantLines.push(parsed.englishText);
+        } else if (parsed.tag === 'implicit') {
           implicitLines.push(parsed.englishText);
         } else {
           explicitLines.push(parsed.englishText);
         }
-      } else {
+      } else if (containsCjk(cleanRaw)) {
         unparsedLines.push(rawLine);
+      } else {
+        // 英文传奇风味描述（纯文学短句、无数字）不视为报错未解析词条
+        const hasDigit = /\d/.test(cleanRaw);
+        if (hasDigit) {
+          unparsedLines.push(rawLine);
+        }
       }
     }
   }
 
+  const allImplicits = [...runeLines, ...enchantLines, ...implicitLines];
   if (qualityLine) outLines.push(qualityLine);
   if (socketsLine) outLines.push(socketsLine);
   if (itemLevelLine) outLines.push(itemLevelLine);
-  outLines.push(`Implicits: ${implicitLines.length}`);
-  outLines.push(...implicitLines);
+  outLines.push(`Implicits: ${allImplicits.length}`);
+  outLines.push(...allImplicits);
   outLines.push(...explicitLines);
   if (corruptedLine) outLines.push(corruptedLine);
   if (mirroredLine) outLines.push(mirroredLine);
@@ -1092,6 +1300,127 @@ export function translateStatEnToZhTw(
     text: mapped.map((m) => m.text).join('\n'),
     translated: mapped.every((m) => m.translated)
   };
+}
+
+const SKILL_TAG_ZH_TW: Record<string, string> = {
+  spell: '法術',
+  attack: '攻擊',
+  projectile: '投射物',
+  aoe: '效果區域',
+  area: '區域',
+  fire: '火焰',
+  cold: '冰冷',
+  lightning: '閃電',
+  chaos: '混沌',
+  physical: '物理',
+  duration: '持續時間',
+  curse: '詛咒',
+  minion: '召喚物',
+  meta: '中繼',
+  trigger: '觸發',
+  buff: '增益',
+  persistent: '持續狀態',
+  aura: '光環',
+  melee: '近戰',
+  slam: '重擊',
+  strike: '打擊',
+  warcry: '戰吼',
+  totem: '圖騰',
+  trap: '陷阱',
+  mine: '地雷',
+  bow: '弓',
+  crossbow: '十字弓',
+  travel: '位移',
+  blink: '瞬移',
+  channelling: '引導',
+  nova: '新星',
+  chain: '連鎖',
+  chaining: '連鎖',
+  payoff: '終結技',
+  hazard: '危害',
+  orb: '法球',
+  mark: '印記',
+  shapeshift: '變身',
+  companion: '同伴',
+  sustained: '持續',
+  support: '輔助',
+  lineage: '血脈',
+  repeatable: '可重複',
+  limit: '上限',
+  reservation: '保留',
+  cooldown: '冷卻',
+  ground: '地面',
+  remnant: '痕跡',
+  infusion: '灌注',
+  bear: '巨熊',
+  wolf: '座狼',
+  wyvern: '飛龍',
+  plant: '植物',
+  talisman: '魔符',
+  quarterstaff: '細杖',
+  spear: '長矛',
+  mace: '錘',
+  wand: '法杖',
+  staff: '長杖',
+  focus: '法器',
+  shield: '盾牌',
+  command: '指令',
+  spirit: '精魂',
+  herald: '捷光環',
+  banner: '戰旗',
+  guard: '防禦'
+};
+
+export function translateSkillTagsEnToZhTw(
+  tagString: string | undefined,
+  index: DictionaryIndex
+): string[] {
+  if (!tagString) return [];
+  return tagString
+    .split(',')
+    .map((t) => t.trim())
+    .filter(Boolean)
+    .map((tag) => {
+      const hit = SKILL_TAG_ZH_TW[tag.toLowerCase()];
+      if (hit) return hit;
+      const mapped = translateNameEnToZhTw(tag, index);
+      return mapped || tag;
+    });
+}
+
+export function translateSkillLineEnToZhTw(
+  line: string,
+  index: DictionaryIndex
+): { text: string; translated: boolean } {
+  const joined = line.replace(/\s*\n\s*/g, ' ').trim();
+  if (!joined) return { text: '', translated: false };
+
+  const direct = translateStatEnToZhTw(joined, index);
+  if (direct.translated) return direct;
+
+  const limitMatch = /^Supported Skills have ([+-]?\d+) to Limit$/i.exec(joined);
+  if (limitMatch) {
+    return {
+      text: `被輔助技能的上限 ${limitMatch[1]}`,
+      translated: true
+    };
+  }
+
+  if (line.includes('\n')) {
+    const parts = line
+      .split('\n')
+      .map((p) => p.trim())
+      .filter(Boolean)
+      .map((p) => translateStatEnToZhTw(p, index));
+    if (parts.length > 0 && parts.some((p) => p.translated)) {
+      return {
+        text: parts.map((p) => p.text).join(' '),
+        translated: parts.every((p) => p.translated)
+      };
+    }
+  }
+
+  return direct;
 }
 
 export function lookupGemZhTw(enName: string, index: DictionaryIndex): ItemEntry | undefined {

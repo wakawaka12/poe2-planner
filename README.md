@@ -4,6 +4,13 @@ Path of Exile 2 配装模拟器 —— 用 **国际服繁中词条** 做构筑�
 
 前端 React 18 + Vite + Tailwind 4，后端 Fastify BFF，计算内核直接跑 **Path of Building PoE2** 的 Lua 源码（无头 LuaJIT 常驻进程 + NDJSON 桥），并叠加一层简繁中文词典桥接，让简中玩家能用「闪电伤害 / 暗金 / 爆伤」这类社区黑话直接检索繁中词条。
 
+### 核心能力与近期新增特性
+- **完整构筑导入与反向还原**：支持 PoB2 分享码 / XML、pobb.in & poe2db.tw 链接及官方 `.build` 文件反向导入（含跨初始点珠宝支持与天赋识别）。
+- **官方账号 OAuth 绑定与角色同步**：接入 GGG OAuth 2.1（PKCE），支持授权绑定官方账号并拉取角色构筑。
+- **双语装备文本解析与收益对比**：同时兼容国际服繁/简中 Ctrl+C 及英文交易市场复制文本，支持装备换装前 DPS/防御实时收益对比（`ItemCompareCard`）。
+- **伤害乘区拆解与边际收益分析**：针对主力/选中技能提供 Inc / More 乘区详拆与词缀提升测算（`DamageAnalysisCard`、`ConfigTabPanel`）。
+- **历史构筑与本地状态持久化**：服务端历史构筑增删改查、置顶与一键切换（`BuildHistoryDrawer`）；前端当前构筑自动保存至 `localStorage`，左右侧栏支持收起专注画布（快捷键 `[` / `]` / `\`）。
+
 ---
 
 ## 它解决什么问题
@@ -155,13 +162,29 @@ pnpm verify:m1        # 检索 / 装备解析 / 计算 / 导出 四段端到端�
 | GET | `/api/meta/runes` | 符文 / 灵魂核心及其可镶嵌槽位 |
 | GET | `/api/sample` | 内置示例构筑的计算结果 |
 | GET | `/api/blank` | 空白构筑（1 级，Spark） |
-| POST | `/api/import` | 接受 PoB2 分享码 / XML / pobb.in、poe2db.tw 链接 |
+| POST | `/api/import` | 接受 PoB2 分享码 / XML / `.build` / pobb.in、poe2db.tw 链接 |
 | POST | `/api/calc/mutate` | 对 XML 施加一次变更并重算 |
-| POST | `/api/items/parse-zhtw` | 解析国际服繁中装备文本 |
+| POST | `/api/calc/analysis` | 主力技能 Inc/More 伤害乘区拆解与词缀提升测算 |
+| POST | `/api/calc/node-power` | 周边天赋节点 DPS/EHP 边际收益计算 |
+| POST | `/api/items/parse-zhtw` | 解析国际服繁/简中或英文市集装备文本 |
+| POST | `/api/items/compare` | 候选装备穿戴前 DPS/防御差异对比 |
 | POST | `/api/export` | 导出 `.build` / `.xml` / PoB2 分享码 |
+| GET/POST/PATCH/DELETE | `/api/history` | 历史构筑存储、置顶、删除与 `/api/history/:id/load` 一键切换 |
+| GET/POST | `/api/auth/poe/*` & `/api/account/*` | GGG OAuth 2.1 绑定解绑与官方角色同步导入 |
 | GET | `/api/assets/icon?u=` | GGG CDN 图标代理 + 本地磁盘缓存（严格白名单） |
 
 `/api/assets/icon` 只允许 `https://web.poecdn.com`，按 URL 的 SHA-256 落盘到 `data/cache/icons/`，避免开放代理与 SSRF。
+
+## Linux 生产部署要点（OpenCloudOS / CentOS / Ubuntu）
+
+1. **安装系统 LuaJIT 与 `lua-utf8.so`**：
+   - 安装 `luajit` 与 `luajit-devel`，使用 `gcc -O2 -shared -fPIC` 从 `luautf8` 源码编译出 `lua-utf8.so` 并放入 `/usr/local/lib/lua/5.1/`。
+   - 保留 `vendor/PathOfBuilding-PoE2/runtime/lua/`（提供纯 Lua `xml.lua`、`dkjson.lua` 等基础模块）。
+2. **构建前端并托管**：
+   - 本地或构建机执行 `pnpm --filter @poe2-planner/web build` 生成 `apps/web/dist/`，由 Nginx 托管静态资源并将 `/api/` 反向代理至 Fastify（默认 `127.0.0.1:3100`）。
+3. **Systemd 守护后端**：
+   - 显式设置 `POB_LUAJIT_BIN=/usr/bin/luajit`、`HOST=127.0.0.1`、`PORT=3100`，通过 `node_modules/.bin/tsx apps/server/src/index.ts` 启动（建议配置 `MemoryMax` 与 `Restart=on-failure`）。
+   - 如需开启 GGG 官方账号 OAuth，在根目录 `.env` 中参考 `.env.example` 填写凭证与线上 `POE_OAUTH_REDIRECT_URI`。
 
 ## 一些实现取舍
 

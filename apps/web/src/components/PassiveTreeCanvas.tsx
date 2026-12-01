@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronLeft, ChevronRight, Crosshair, Search } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Crosshair, Flame, RefreshCw, Search } from 'lucide-react';
 import type {
   BuildMutations,
   BuildState,
+  NodePowerItem,
+  NodePowerResult,
   SocketedJewelState,
   TreeMetaResponse,
   TreeNodeView
 } from '@poe2-planner/shared';
+import { computeNodePowerApi } from '../api';
 import {
   expandCnQueryToTerms,
   formatTerm,
@@ -16,6 +19,7 @@ import {
 import { findShortestPathToNode, pruneDisconnectedNodes } from '../utils/treeGraph';
 
 interface PassiveTreeCanvasProps {
+  xml?: string;
   treeMeta: TreeMetaResponse | null;
   buildState: BuildState | null;
   loading: boolean;
@@ -53,6 +57,7 @@ function resolveNodeDisplay(
 }
 
 export function PassiveTreeCanvas({
+  xml,
   treeMeta,
   buildState,
   loading,
@@ -69,8 +74,19 @@ export function PassiveTreeCanvas({
   const [hoveredId, setHoveredId] = useState<number | null>(null);
   const [mousePos, setMousePos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
 
+  // 节点收益热力图状态
+  const [heatmapOn, setHeatmapOn] = useState(false);
+  const [heatmapLoading, setHeatmapLoading] = useState(false);
+  const [heatmapMetric, setHeatmapMetric] = useState<'dps' | 'ehp' | 'combined'>('dps');
+  const [heatmapPerPoint, setHeatmapPerPoint] = useState(false);
+  const [heatmapDist, setHeatmapDist] = useState<2 | 3>(3);
+  const [heatmapResult, setHeatmapResult] = useState<NodePowerResult | null>(null);
+  const [heatmapXml, setHeatmapXml] = useState('');
+  const [heatmapError, setHeatmapError] = useState('');
+
   // 相机变换：世界坐标 -> 屏幕坐标 = world * scale + offset
   const cameraRef = useRef({ offsetX: 0, offsetY: 0, scale: 0.032 });
+  const lastCanvasSizeRef = useRef<{ w: number; h: number } | null>(null);
   const dragRef = useRef<{
     dragging: boolean;
     moved: boolean;
@@ -141,11 +157,16 @@ export function PassiveTreeCanvas({
     return map;
   }, [buildState]);
 
+  const alternateStartSet = useMemo(
+    () => new Set(buildState?.tree.alternateStartNodes ?? []),
+    [buildState?.tree.alternateStartNodes]
+  );
+
   const rootNodeIds = useMemo(() => {
     if (!treeMeta || !buildState) return [];
     const cls = treeMeta.classes.find((c) => c.name === buildState.className);
-    const roots: number[] = [];
-    if (cls?.startNodeId) roots.push(cls.startNodeId);
+    const rootSetLocal = new Set<number>();
+    if (cls?.startNodeId) rootSetLocal.add(cls.startNodeId);
     // 升华树入口可能和主职业起点分离（包括深渊巫妖等 options 变体升华起点），纳入根校验
     for (const n of treeMeta.nodes) {
       const ascMatch =
@@ -160,10 +181,16 @@ export function PassiveTreeCanvas({
             return nbNode && !nbNode.ascendancyName;
           }))
       ) {
-        roots.push(n.id);
+        rootSetLocal.add(n.id);
       }
     }
-    return roots;
+    for (const altId of buildState.tree.alternateStartNodes ?? []) {
+      rootSetLocal.add(altId);
+    }
+    for (const isoId of buildState.tree.disconnectedAllowedNodes ?? []) {
+      rootSetLocal.add(isoId);
+    }
+    return [...rootSetLocal];
   }, [treeMeta, buildState, nodeById]);
 
   const matchedIds = useMemo(() => {
@@ -187,6 +214,64 @@ export function PassiveTreeCanvas({
   }, [treeMeta, searchQuery, buildState?.className, buildState?.ascendClassName]);
 
   const matchedIdList = useMemo(() => [...matchedIds], [matchedIds]);
+
+  const runHeatmap = useCallback(
+    async (distOverride?: 2 | 3) => {
+      if (!xml) return;
+      const targetDist = distOverride ?? heatmapDist;
+      setHeatmapLoading(true);
+      setHeatmapError('');
+      try {
+        const res = await computeNodePowerApi(xml, targetDist);
+        if (!res.ok) {
+          setHeatmapError(res.error || '节点收益计算失败');
+        } else {
+          setHeatmapResult(res);
+          setHeatmapXml(xml);
+        }
+      } catch (err) {
+        setHeatmapError((err as Error).message);
+      } finally {
+        setHeatmapLoading(false);
+      }
+    },
+    [xml, heatmapDist]
+  );
+
+  const nodePowerScore = useCallback(
+    (item: NodePowerItem) => {
+      const d = heatmapPerPoint ? item.dpsPerPointPct : item.dpsDeltaPct;
+      const e = heatmapPerPoint ? item.ehpPerPointPct : item.ehpDeltaPct;
+      if (heatmapMetric === 'dps') return d;
+      if (heatmapMetric === 'ehp') return e;
+      return d * 0.6 + e * 0.4;
+    },
+    [heatmapMetric, heatmapPerPoint]
+  );
+
+  const { nodePowerMap, maxHeatScore, topHeatNodes } = useMemo(() => {
+    const map = new Map<number, NodePowerItem>();
+    if (!heatmapOn || !heatmapResult?.nodes) {
+      return { nodePowerMap: map, maxHeatScore: 1, topHeatNodes: [] as NodePowerItem[] };
+    }
+    let maxVal = 0;
+    for (const item of heatmapResult.nodes) {
+      map.set(item.id, item);
+      const s = nodePowerScore(item);
+      if (s > maxVal) maxVal = s;
+    }
+    const sorted = [...heatmapResult.nodes]
+      .filter((n) => nodePowerScore(n) > 0.05)
+      .sort((a, b) => nodePowerScore(b) - nodePowerScore(a))
+      .slice(0, 8);
+    return {
+      nodePowerMap: map,
+      maxHeatScore: maxVal > 0 ? maxVal : 1,
+      topHeatNodes: sorted
+    };
+  }, [heatmapOn, heatmapResult, nodePowerScore]);
+
+  const heatmapStale = Boolean(heatmapOn && heatmapResult && xml && heatmapXml !== xml);
 
   const hoverPath = useMemo(() => {
     if (hoveredId === null || allocatedSet.has(hoveredId)) return [];
@@ -277,6 +362,13 @@ export function PassiveTreeCanvas({
       const dpr = window.devicePixelRatio || 1;
       const w = Math.max(1, Math.floor(rect.width));
       const h = Math.max(1, Math.floor(rect.height));
+
+      const prevSize = lastCanvasSizeRef.current;
+      if (prevSize && (prevSize.w !== w || prevSize.h !== h) && prevSize.w > 0 && prevSize.h > 0) {
+        cameraRef.current.offsetX += (w - prevSize.w) / 2;
+        cameraRef.current.offsetY += (h - prevSize.h) / 2;
+      }
+      lastCanvasSizeRef.current = { w, h };
 
       if (canvas.width !== Math.floor(w * dpr) || canvas.height !== Math.floor(h * dpr)) {
         canvas.width = Math.floor(w * dpr);
@@ -411,6 +503,35 @@ export function PassiveTreeCanvas({
         const isHit = matchedIds.has(n.id);
         const isHover = hoveredId === n.id;
         const wsMode = weaponSetMap.get(n.id) ?? 0;
+        const heatItem = heatmapOn ? nodePowerMap.get(n.id) : undefined;
+        const heatScore = heatItem ? nodePowerScore(heatItem) : 0;
+
+        // 节点收益热力光环
+        if (heatItem && heatScore > 0.05 && !isAlloc) {
+          const ratio = Math.min(1, heatScore / maxHeatScore);
+          const ringColor =
+            heatmapMetric === 'ehp'
+              ? `rgba(0, 230, 118, ${0.28 + ratio * 0.65})`
+              : heatmapMetric === 'combined'
+                ? `rgba(56, 189, 248, ${0.28 + ratio * 0.65})`
+                : ratio >= 0.6
+                  ? `rgba(255, 87, 34, ${0.38 + ratio * 0.58})`
+                  : `rgba(255, 184, 0, ${0.26 + ratio * 0.55})`;
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 3 + ratio * 4, 0, Math.PI * 2);
+          ctx.strokeStyle = ringColor;
+          ctx.lineWidth = Math.max(2, 1.8 + ratio * 3.5);
+          ctx.stroke();
+        }
+
+        // 额外解锁的跨职业起点外圈标记（如 Split Personality）
+        if (alternateStartSet.has(n.id)) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, r + 6, 0, Math.PI * 2);
+          ctx.strokeStyle = '#00E676';
+          ctx.lineWidth = Math.max(2, 2.5);
+          ctx.stroke();
+        }
 
         // 搜索高亮外框
         if (isHit) {
@@ -812,6 +933,33 @@ export function PassiveTreeCanvas({
 
           <button
             type="button"
+            disabled={heatmapLoading || !xml}
+            onClick={() => {
+              if (!heatmapOn) {
+                setHeatmapOn(true);
+                if (!heatmapResult || heatmapXml !== xml) {
+                  void runHeatmap();
+                }
+              } else {
+                setHeatmapOn(false);
+              }
+            }}
+            className={`border px-2.5 py-1.5 text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              heatmapOn
+                ? 'bg-[#261B0E] border-[#FFB800] text-[#FFB800] font-semibold'
+                : 'bg-[#111310] border-[#252922] text-[#8E9587] hover:text-[#FFB800] hover:border-[#FFB800]'
+            }`}
+          >
+            {heatmapLoading ? (
+              <RefreshCw className="w-3.5 h-3.5 animate-spin shrink-0" />
+            ) : (
+              <Flame className="w-3.5 h-3.5 shrink-0" />
+            )}
+            {heatmapLoading ? '计算热力中...' : '收益热力图'}
+          </button>
+
+          <button
+            type="button"
             onClick={() => {
               const sid = rootNodeIds[0];
               const sn = sid ? nodeById.get(sid) : undefined;
@@ -824,6 +972,80 @@ export function PassiveTreeCanvas({
           </button>
         </div>
       </div>
+
+      {/* 热力图控制条 */}
+      {heatmapOn && (
+        <div className="absolute top-14 right-3 z-20 bg-[#111310]/95 border border-[#FFB800]/50 px-2.5 py-1.5 flex items-center flex-wrap gap-2 text-[11px]">
+          <div className="flex border border-[#252922] bg-[#0B0C0A]">
+            {(
+              [
+                { k: 'dps', label: 'DPS' },
+                { k: 'ehp', label: 'EHP' },
+                { k: 'combined', label: '综合' }
+              ] as const
+            ).map((m, idx) => (
+              <button
+                key={m.k}
+                type="button"
+                onClick={() => setHeatmapMetric(m.k)}
+                className={`px-2 py-0.5 cursor-pointer ${
+                  idx > 0 ? 'border-l border-[#252922]' : ''
+                } ${
+                  heatmapMetric === m.k
+                    ? 'bg-[#FFB800] text-[#0B0C0A] font-semibold'
+                    : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                }`}
+              >
+                {m.label}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setHeatmapPerPoint((v) => !v)}
+            className={`px-2 py-0.5 border cursor-pointer ${
+              heatmapPerPoint
+                ? 'border-[#00E676] text-[#00E676] bg-[#122016]'
+                : 'border-[#252922] text-[#8E9587] hover:text-[#E6E8E3]'
+            }`}
+          >
+            {heatmapPerPoint ? '每点均摊' : '单点总收益'}
+          </button>
+
+          <button
+            type="button"
+            disabled={heatmapLoading}
+            onClick={() => {
+              const nextDist: 2 | 3 = heatmapDist === 3 ? 2 : 3;
+              setHeatmapDist(nextDist);
+              void runHeatmap(nextDist);
+            }}
+            className="px-2 py-0.5 border border-[#252922] text-[#8E9587] hover:text-[#E6E8E3] cursor-pointer"
+          >
+            半径 ≤{heatmapDist}
+          </button>
+
+          {heatmapResult && (
+            <span className="text-[10px] text-[#8E9587]">
+              已评估 {heatmapResult.evaluatedCount} 点 ({heatmapResult.durationMs}ms)
+            </span>
+          )}
+
+          {heatmapStale && (
+            <button
+              type="button"
+              disabled={heatmapLoading}
+              onClick={() => void runHeatmap()}
+              className="px-2 py-0.5 bg-[#FFB800] text-[#0B0C0A] font-semibold cursor-pointer"
+            >
+              重新计算
+            </button>
+          )}
+
+          {heatmapError && <span className="text-[#FF3B30]">{heatmapError}</span>}
+        </div>
+      )}
 
       {/* Canvas 画布 */}
       <div ref={containerRef} className="w-full h-full">
@@ -944,6 +1166,22 @@ export function PassiveTreeCanvas({
             </span>
           </div>
 
+          {heatmapOn &&
+            (() => {
+              const hp = nodePowerMap.get(hoveredNode.id);
+              if (!hp) return null;
+              return (
+                <div className="px-2 py-1 bg-[#1B170C] border border-[#FFB800]/50 text-[10px] flex items-center justify-between gap-2">
+                  <span className="text-[#FFB800] font-semibold">
+                    DPS {hp.dpsDeltaPct >= 0 ? '+' : ''}
+                    {hp.dpsDeltaPct.toFixed(2)}% · EHP {hp.ehpDeltaPct >= 0 ? '+' : ''}
+                    {hp.ehpDeltaPct.toFixed(2)}%
+                  </span>
+                  <span className="text-[#8E9587]">距路径 {hp.dist} 点</span>
+                </div>
+              );
+            })()}
+
           {hoveredNode.isJewelSocket &&
             allocatedSet.has(hoveredNode.id) &&
             (() => {
@@ -1053,6 +1291,52 @@ export function PassiveTreeCanvas({
               <span className="text-[#5A6055]">当前不可从已点区域连通</span>
             )}
             <span className="text-[#5A6055]">#{hoveredNode.id}</span>
+          </div>
+        </div>
+      )}
+
+      {/* Top-8 推荐节点浮动卡 */}
+      {heatmapOn && topHeatNodes.length > 0 && (
+        <div className="absolute bottom-11 left-3 z-20 w-[260px] bg-[#111310]/95 border border-[#252922] p-2 space-y-1 text-[11px]">
+          <div className="flex items-center justify-between text-[10px] text-[#FFB800] font-semibold pb-1 border-b border-[#252922]">
+            <span>
+              推荐加点 Top {topHeatNodes.length}（{heatmapMetric.toUpperCase()}）
+            </span>
+            <span className="text-[#8E9587] font-normal">点击定位</span>
+          </div>
+          <div className="max-h-44 overflow-y-auto divide-y divide-[#1A1D17]">
+            {topHeatNodes.map((hn) => {
+              const tn = nodeById.get(hn.id);
+              const td = tn
+                ? resolveNodeDisplay(tn, buildState?.className, buildState?.ascendClassName)
+                : null;
+              const score = nodePowerScore(hn);
+              return (
+                <button
+                  key={hn.id}
+                  type="button"
+                  onClick={() => {
+                    if (tn) {
+                      centerOnWorld(tn.x, tn.y, Math.max(cameraRef.current.scale, 0.14));
+                      setHoveredId(tn.id);
+                    }
+                  }}
+                  className="w-full py-1 px-1 flex items-center justify-between gap-2 text-left hover:bg-[#171A15] cursor-pointer"
+                >
+                  <span className="truncate text-[#E6E8E3]">
+                    {td ? formatTerm(td.nameZhTw, termMode) || td.name : `#${hn.id}`}
+                    <span className="ml-1 text-[9px] text-[#5A6055]">({hn.dist}步)</span>
+                  </span>
+                  <span
+                    className={`shrink-0 font-semibold ${
+                      heatmapMetric === 'ehp' ? 'text-[#00E676]' : 'text-[#FFB800]'
+                    }`}
+                  >
+                    +{score.toFixed(2)}%
+                  </span>
+                </button>
+              );
+            })}
           </div>
         </div>
       )}

@@ -6,11 +6,22 @@ import {
   FileCode2,
   FolderInput,
   GitBranch,
+  History,
+  Link2,
+  Maximize2,
+  Minimize2,
+  PanelLeft,
+  PanelRight,
   RefreshCw,
   RotateCcw,
   Shield
 } from 'lucide-react';
-import type { BuildMutations, BuildState, TreeClassMeta } from '@poe2-planner/shared';
+import type {
+  BuildMutations,
+  BuildState,
+  PoeAccountStatus,
+  TreeClassMeta
+} from '@poe2-planner/shared';
 import { formatTerm, type TermScriptMode } from '../utils/search';
 
 interface TopBarProps {
@@ -20,12 +31,21 @@ interface TopBarProps {
   termMode: TermScriptMode;
   mainView: 'tree' | 'equipment';
   equippedCount: number;
+  historyCount: number;
+  leftCollapsed: boolean;
+  rightCollapsed: boolean;
+  accountStatus?: PoeAccountStatus | null;
   onChangeMainView: (view: 'tree' | 'equipment') => void;
   onChangeTermMode: (mode: TermScriptMode) => void;
   onMutate: (mutations: BuildMutations) => void;
   onLoadSample: () => void;
   onLoadBlank: () => void;
+  onOpenHistory: () => void;
   onOpenImport: () => void;
+  onOpenAccount: () => void;
+  onToggleLeftPanel: () => void;
+  onToggleRightPanel: () => void;
+  onToggleFocusMode: () => void;
   onExport: (format: 'build' | 'xml' | 'pob_code') => void;
 }
 
@@ -36,12 +56,21 @@ export function TopBar({
   termMode,
   mainView,
   equippedCount,
+  historyCount,
+  leftCollapsed,
+  rightCollapsed,
+  accountStatus,
   onChangeMainView,
   onChangeTermMode,
   onMutate,
   onLoadSample,
   onLoadBlank,
+  onOpenHistory,
   onOpenImport,
+  onOpenAccount,
+  onToggleLeftPanel,
+  onToggleRightPanel,
+  onToggleFocusMode,
   onExport
 }: TopBarProps) {
   const [exportOpen, setExportOpen] = useState(false);
@@ -176,41 +205,128 @@ export function TopBar({
         )}
       </div>
 
-      <div className="flex items-center gap-2 shrink-0">
+      <div className="flex items-center gap-1.5 shrink-0">
         {loading && (
-          <span className="flex items-center gap-1.5 text-xs text-[#FFB800] mr-1">
+          <span className="flex items-center gap-1 text-xs text-[#FFB800] mr-0.5 whitespace-nowrap">
             <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            正在计算
+            计算中
           </span>
         )}
+
+        <div className="flex items-center bg-[#171A15] border border-[#252922]">
+          <button
+            type="button"
+            onClick={onToggleLeftPanel}
+            title={leftCollapsed ? '展开左侧栏 ([)' : '收起左侧栏 ([)'}
+            aria-label={leftCollapsed ? '展开左侧栏' : '收起左侧栏'}
+            className={`p-1.5 cursor-pointer ${
+              !leftCollapsed ? 'text-[#FFB800]' : 'text-[#8E9587] hover:text-[#E6E8E3]'
+            }`}
+          >
+            <PanelLeft className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={onToggleFocusMode}
+            title={leftCollapsed && rightCollapsed ? '恢复双侧栏 (\\)' : '专注大核心区 (\\)'}
+            aria-label={leftCollapsed && rightCollapsed ? '恢复双侧栏' : '专注大核心区'}
+            className={`p-1.5 border-l border-[#252922] cursor-pointer ${
+              leftCollapsed && rightCollapsed
+                ? 'bg-[#221E12] text-[#FFB800]'
+                : 'text-[#8E9587] hover:text-[#E6E8E3]'
+            }`}
+          >
+            {leftCollapsed && rightCollapsed ? (
+              <Minimize2 className="w-3.5 h-3.5" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={onToggleRightPanel}
+            title={rightCollapsed ? '展开右侧栏 (])' : '收起右侧栏 (])'}
+            aria-label={rightCollapsed ? '展开右侧栏' : '收起右侧栏'}
+            className={`p-1.5 border-l border-[#252922] cursor-pointer ${
+              !rightCollapsed ? 'text-[#FFB800]' : 'text-[#8E9587] hover:text-[#E6E8E3]'
+            }`}
+          >
+            <PanelRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
 
         <button
           type="button"
           onClick={onLoadBlank}
           disabled={loading}
-          className="flex items-center gap-1.5 px-2.5 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#8E9587] hover:text-[#E6E8E3] hover:border-[#363C31] disabled:opacity-50 cursor-pointer"
+          title="新建空白构筑"
+          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#8E9587] hover:text-[#E6E8E3] hover:border-[#363C31] disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
           <RotateCcw className="w-3.5 h-3.5" />
-          新建空白
+          空白
         </button>
 
         <button
           type="button"
           onClick={onLoadSample}
           disabled={loading}
-          className="px-2.5 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-50 cursor-pointer"
+          title="加载示范构筑"
+          className="px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
-          示范构筑
+          示范
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenHistory}
+          disabled={loading}
+          title="浏览历史 BD 并一键切换"
+          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+        >
+          <History className="w-3.5 h-3.5 text-[#FFB800]" />
+          历史
+          {historyCount > 0 && (
+            <span className="px-1 text-[10px] bg-[#221E12] text-[#FFB800]">
+              {historyCount}
+            </span>
+          )}
         </button>
 
         <button
           type="button"
           onClick={onOpenImport}
           disabled={loading}
-          className="flex items-center gap-1.5 px-2.5 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-50 cursor-pointer"
+          title="导入 .build / XML / 分享码"
+          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#FFB800] disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
           <FolderInput className="w-3.5 h-3.5 text-[#FFB800]" />
-          导入构筑
+          导入
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenAccount}
+          disabled={loading}
+          title={
+            accountStatus?.connected
+              ? `已绑定官方账号：${accountStatus.profile?.name}`
+              : '绑定 PoE2 官方账号 / 角色同步'
+          }
+          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#00E676] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+        >
+          {accountStatus?.connected ? (
+            <>
+              <span className="inline-block w-2 h-2 rounded-full bg-[#00E676]" />
+              <span className="max-w-[78px] truncate text-[#00E676]">
+                {accountStatus.profile?.name || '已绑定'}
+              </span>
+            </>
+          ) : (
+            <>
+              <Link2 className="w-3.5 h-3.5 text-[#00E676]" />
+              账号
+            </>
+          )}
         </button>
 
         <div className="relative">

@@ -7,7 +7,9 @@ import cors from '@fastify/cors';
 import {
   convertPobToBuildFile,
   encodePobXmlToCode,
-  resolveInputToXml
+  resolveImportInput,
+  type BuildImportGemMeta,
+  type BuildImportUniqueMeta
 } from '@poe2-planner/build-converter';
 import {
   ASCENDANCY_ZH_TW,
@@ -19,10 +21,13 @@ import {
   parsePobRawItemDetails,
   parseZhTwItem,
   translateNameEnToZhTw,
+  translateSkillLineEnToZhTw,
+  translateSkillTagsEnToZhTw,
   type DictionaryIndex
 } from '@poe2-planner/i18n-bridge';
 import { PobWorkerPool } from '@poe2-planner/pob-worker';
 import type {
+  BuildHistorySource,
   BuildMutations,
   CalcResult,
   GemMetaItem,
@@ -30,7 +35,9 @@ import type {
   TreeMetaResponse,
   UniqueItemTemplate
 } from '@poe2-planner/shared';
+import { BuildHistoryService } from './buildHistoryService.js';
 import { loadUniqueJewels } from './jewelLoader.js';
+import { PoeAccountService } from './poeAccountService.js';
 import { loadRunesMeta } from './runeLoader.js';
 import { loadTreeMeta } from './treeLoader.js';
 import { loadUniqueItems } from './uniqueItemLoader.js';
@@ -69,6 +76,37 @@ const BLANK_BUILD_XML = `<?xml version="1.0" encoding="UTF-8"?>
   </Items>
 </PathOfBuilding2>`;
 
+function enrichSkillTextFields(
+  target: {
+    description?: string;
+    descriptionZhTw?: string;
+    tagString?: string;
+    tagsZhTw?: string[];
+    statLines?: string[];
+    statLinesZhTw?: string[];
+    qualityStatLines?: string[];
+    qualityStatLinesZhTw?: string[];
+  },
+  dict: DictionaryIndex
+) {
+  if (target.description) {
+    target.descriptionZhTw = translateSkillLineEnToZhTw(target.description, dict).text;
+  }
+  if (target.tagString) {
+    target.tagsZhTw = translateSkillTagsEnToZhTw(target.tagString, dict);
+  }
+  if (Array.isArray(target.statLines) && target.statLines.length > 0) {
+    target.statLinesZhTw = target.statLines.map(
+      (line) => translateSkillLineEnToZhTw(line, dict).text
+    );
+  }
+  if (Array.isArray(target.qualityStatLines) && target.qualityStatLines.length > 0) {
+    target.qualityStatLinesZhTw = target.qualityStatLines.map(
+      (line) => translateSkillLineEnToZhTw(line, dict).text
+    );
+  }
+}
+
 function enrichCalcResult(res: CalcResult, dict: DictionaryIndex): CalcResult {
   if (res.buildInfo?.mainSkillName) {
     const gemHit = lookupGemZhTw(res.buildInfo.mainSkillName, dict);
@@ -89,6 +127,28 @@ function enrichCalcResult(res: CalcResult, dict: DictionaryIndex): CalcResult {
       } else if (gem.nameSpec) {
         gem.nameZhTw = translateNameEnToZhTw(gem.nameSpec, dict);
       }
+      enrichSkillTextFields(gem, dict);
+    }
+
+    for (const act of group.activeSkills ?? []) {
+      if (act.name) {
+        const entry = lookupGemZhTw(act.name, dict);
+        if (entry) {
+          act.nameZhTw = entry.name;
+          act.icon = entry.icon;
+        } else {
+          act.nameZhTw = translateNameEnToZhTw(act.name, dict);
+        }
+      }
+      if (act.triggeredBy) {
+        const trigEntry = lookupGemZhTw(act.triggeredBy, dict);
+        act.triggeredByZhTw = trigEntry?.name ?? translateNameEnToZhTw(act.triggeredBy, dict);
+      }
+      act.supportNamesZhTw = (act.supportNames ?? []).map((supName) => {
+        const supEntry = lookupGemZhTw(supName, dict);
+        return supEntry?.name ?? translateNameEnToZhTw(supName, dict);
+      });
+      enrichSkillTextFields(act, dict);
     }
   }
 
@@ -163,6 +223,10 @@ async function main() {
 
   await app.register(cors, { origin: true });
 
+  const poeAccount = new PoeAccountService(REPO_ROOT);
+  await poeAccount.reloadEnvConfig();
+  const buildHistory = new BuildHistoryService(REPO_ROOT);
+
   console.log('[server] 加载国际服繁中词典...');
   const dictIndex = await loadDictionaries(DICT_DIR);
 
@@ -172,20 +236,82 @@ async function main() {
   const uniqueItems: UniqueItemTemplate[] = await loadUniqueItems(REPO_ROOT, dictIndex);
   const runesMeta: RuneMetaItem[] = await loadRunesMeta(REPO_ROOT, dictIndex);
 
-  const gemsMeta: GemMetaItem[] = dictIndex.bundle.items
-    .filter((it) => it.namespace === 'GEM' && it.name && it.refName)
-    .map((it) => ({
+  const gemsByRefMap = new Map<string, GemMetaItem>();
+  for (const it of dictIndex.bundle.items) {
+    if (it.namespace !== 'GEM' || !it.name || !it.refName) continue;
+    const key = it.refName.trim().toLowerCase();
+    const existing = gemsByRefMap.get(key);
+    const candidate: GemMetaItem = {
       nameZhTw: it.name,
       refName: it.refName,
       category: it.category ?? 'Skill Gem',
       isSupport: (it.category ?? '').toLowerCase().includes('support'),
       icon: it.icon
-    }));
+    };
+    if (!existing || (!existing.icon && candidate.icon)) {
+      gemsByRefMap.set(key, candidate);
+    }
+  }
+  const gemsMeta: GemMetaItem[] = [...gemsByRefMap.values()];
 
   console.log('[server] 预热 PoB2 Headless LuaJIT Worker...');
   const pobPool = new PobWorkerPool();
   await pobPool.start();
   console.log('[server] PoB2 Worker 就绪');
+
+  const importGemsByGameId = new Map<string, BuildImportGemMeta>();
+  const importUniquesByName = new Map<string, BuildImportUniqueMeta>();
+  for (const u of uniqueItems) {
+    importUniquesByName.set(u.name.trim().toLowerCase(), {
+      name: u.name,
+      nameZhTw: u.nameZhTw,
+      baseName: u.baseName,
+      rawTemplate: u.rawTemplate
+    });
+  }
+
+  try {
+    const gemCatalog = await pobPool.getGemCatalog();
+    const catalogByLower = new Map(
+      Object.entries(gemCatalog).map(([name, info]) => [name.toLowerCase(), info])
+    );
+    for (const [gemName, info] of Object.entries(gemCatalog)) {
+      const targetGemId = info.pobGemId || info.gameId;
+      if (targetGemId) {
+        const meta: BuildImportGemMeta = {
+          name: gemName,
+          gameId: targetGemId,
+          altGameId: info.gameId || undefined,
+          variantId: info.variantId,
+          grantedEffectId: info.grantedEffectId,
+          isSupport: Boolean(info.isSupport)
+        };
+        for (const idStr of [info.pobGemId, info.gameId]) {
+          if (!idStr) continue;
+          importGemsByGameId.set(idStr.trim().toLowerCase(), meta);
+          importGemsByGameId.set(
+            idStr.trim().replace('/Gem/', '/Gems/').toLowerCase(),
+            meta
+          );
+        }
+      }
+    }
+    let enrichedCount = 0;
+    for (const gemItem of gemsMeta) {
+      const hit =
+        gemCatalog[gemItem.refName] ?? catalogByLower.get(gemItem.refName.toLowerCase());
+      if (hit?.description) {
+        gemItem.descriptionZhTw = translateSkillLineEnToZhTw(hit.description, dictIndex).text;
+        enrichedCount++;
+      }
+      if (hit?.tagString) {
+        gemItem.tagsZhTw = translateSkillTagsEnToZhTw(hit.tagString, dictIndex);
+      }
+    }
+    console.log(`[server] 已丰富宝石描述词库: ${enrichedCount}/${gemsMeta.length}`);
+  } catch (err) {
+    console.warn('[server] 获取宝石目录描述失败:', (err as Error).message);
+  }
 
   app.get('/api/health', async () => {
     const pingOk = await pobPool.ping();
@@ -287,12 +413,23 @@ async function main() {
   app.post<{ Body: { input?: string } }>('/api/import', async (req, reply) => {
     const input = req.body?.input?.trim();
     if (!input) {
-      return reply.status(400).send({ ok: false, error: '请输入 PoB2 分享码、XML 或链接' });
+      return reply
+        .status(400)
+        .send({ ok: false, error: '请输入 .build JSON、PoB2 分享码、XML 或构筑链接' });
     }
     try {
-      const xml = await resolveInputToXml(input);
-      const calc = await pobPool.inspectXml(xml);
-      return enrichCalcResult(calc, dictIndex);
+      const resolved = await resolveImportInput(input, {
+        gemsByGameId: importGemsByGameId,
+        uniquesByName: importUniquesByName
+      });
+      const calc = await pobPool.inspectXml(resolved.xml);
+      const enriched = enrichCalcResult(calc, dictIndex);
+      enriched.importMeta = {
+        sourceFormat: resolved.sourceFormat,
+        buildName: resolved.buildName,
+        warnings: resolved.warnings
+      };
+      return enriched;
     } catch (err) {
       return reply.status(400).send({ ok: false, error: (err as Error).message });
     }
@@ -317,6 +454,90 @@ async function main() {
     }
     const parsed = parseZhTwItem(rawText, dictIndex);
     return { ok: true, parsed };
+  });
+
+  app.post<{ Body: { xml?: string; slotName?: string; rawText?: string } }>(
+    '/api/items/compare',
+    async (req, reply) => {
+      const xml = req.body?.xml;
+      const rawText = req.body?.rawText?.trim();
+      if (!xml || !rawText) {
+        return reply.status(400).send({ ok: false, error: '缺少构筑 XML 或候选装备文本' });
+      }
+      const res = await pobPool.evaluateXml(xml, {
+        slotName: req.body?.slotName,
+        rawText
+      });
+      return {
+        ok: res.ok,
+        error: res.error,
+        durationMs: res.durationMs,
+        slotName: req.body?.slotName ?? '',
+        offence: res.offence,
+        defence: res.defence
+      };
+    }
+  );
+
+  app.post<{ Body: { xml?: string; maxDist?: number } }>(
+    '/api/calc/node-power',
+    async (req, reply) => {
+      const xml = req.body?.xml;
+      if (!xml) {
+        return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
+      }
+      const maxDist = Math.max(1, Math.min(4, Number(req.body?.maxDist ?? 3) || 3));
+      return pobPool.computeNodePower(xml, maxDist);
+    }
+  );
+
+  app.post<{ Body: { xml?: string } }>('/api/calc/analysis', async (req, reply) => {
+    const xml = req.body?.xml;
+    if (!xml) {
+      return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
+    }
+    const analysis = await pobPool.analyzeDamage(xml);
+    if (analysis.ok && analysis.skillName) {
+      const gemHit = lookupGemZhTw(analysis.skillName, dictIndex);
+      analysis.skillNameZhTw =
+        gemHit?.name ?? translateNameEnToZhTw(analysis.skillName, dictIndex);
+    }
+    if (analysis.ok) {
+      const hints: string[] = [];
+      const offGains = [...analysis.marginalGains]
+        .filter((g) => g.category === 'offence')
+        .sort((a, b) => b.dpsDeltaPct - a.dpsDeltaPct);
+      const topOff = offGains[0];
+      if (topOff && topOff.dpsDeltaPct > 0.05) {
+        hints.push(`当前进攻收益最高词缀：${topOff.label}（DPS +${topOff.dpsDeltaPct.toFixed(2)}%）`);
+      }
+      const mainStage = [...analysis.stages].sort((a, b) => b.combinedAvg - a.combinedAvg)[0];
+      const incProbe = analysis.marginalGains.find((g) => g.key === 'incDmg');
+      if (mainStage && mainStage.incPct >= 250 && incProbe && incProbe.dpsDeltaPct < 5) {
+        hints.push(
+          `${mainStage.type} 提高区间已达 +${Math.round(mainStage.incPct)}%，边际递减明显（+20% Inc 仅提升 ${incProbe.dpsDeltaPct.toFixed(2)}% DPS），优先找 More 乘区、基础点伤或穿透/爆伤`
+        );
+      }
+      if (analysis.overall.critChance >= 90) {
+        hints.push(
+          `暴击率已达 ${analysis.overall.critChance.toFixed(1)}% 接近满暴，可减少纯暴率投入，转向暴伤加成或基础点伤`
+        );
+      } else if (analysis.overall.hitChance < 95) {
+        hints.push(
+          `命中率仅 ${analysis.overall.hitChance.toFixed(0)}%，会同时压低实际命中与暴击确认，建议优先补足命中率`
+        );
+      }
+      const defGains = [...analysis.marginalGains]
+        .filter((g) => g.category === 'defence')
+        .sort((a, b) => b.ehpDeltaPct - a.ehpDeltaPct);
+      if (defGains[0] && defGains[0].ehpDeltaPct > 0.05) {
+        hints.push(
+          `生存面每 +100 点数值中「${defGains[0].label}」对 EHP 提升最高（+${defGains[0].ehpDeltaPct.toFixed(2)}%）`
+        );
+      }
+      analysis.hints = hints;
+    }
+    return analysis;
   });
 
   app.post<{
@@ -356,6 +577,240 @@ async function main() {
       validation: conv.validation,
       warnings: conv.warnings
     };
+  });
+
+  const resolveFrontendBase = (reqHeaders: Record<string, unknown>): string => {
+    const cfg = poeAccount.getConfig();
+    if (cfg.frontendOrigin) return cfg.frontendOrigin.replace(/\/$/, '');
+    const proto =
+      (typeof reqHeaders['x-forwarded-proto'] === 'string' && reqHeaders['x-forwarded-proto']) ||
+      'http';
+    const host =
+      (typeof reqHeaders['x-forwarded-host'] === 'string' && reqHeaders['x-forwarded-host']) ||
+      (typeof reqHeaders.host === 'string' && reqHeaders.host) ||
+      '127.0.0.1:5173';
+    return `${proto}://${host}`;
+  };
+
+  app.get<{ Querystring: { reload?: string } }>('/api/auth/poe/status', async (req) => {
+    const reload = req.query?.reload === '1' || req.query?.reload === 'true';
+    const status = await poeAccount.getStatus(reload);
+    return { ok: true, status };
+  });
+
+  app.get<{ Querystring: { redirect?: string } }>('/api/auth/poe/login', async (req, reply) => {
+    try {
+      await poeAccount.reloadEnvConfig();
+      const { authorizeUrl } = poeAccount.createAuthorizeUrl();
+      if (req.query?.redirect === '1' || req.query?.redirect === 'true') {
+        return reply.redirect(authorizeUrl);
+      }
+      return { ok: true, authorizeUrl };
+    } catch (err) {
+      return reply.status(400).send({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.get<{
+    Querystring: {
+      code?: string;
+      state?: string;
+      error?: string;
+      error_description?: string;
+    };
+  }>('/api/auth/poe/callback', async (req, reply) => {
+    const frontendBase = resolveFrontendBase(req.headers);
+    if (req.query?.error) {
+      const reason = req.query.error_description || req.query.error || '授权已取消';
+      return reply.redirect(`${frontendBase}/?poe_auth=error&reason=${encodeURIComponent(reason)}`);
+    }
+    try {
+      await poeAccount.handleCallback(req.query?.code || '', req.query?.state || '');
+      return reply.redirect(`${frontendBase}/?poe_auth=ok`);
+    } catch (err) {
+      return reply.redirect(
+        `${frontendBase}/?poe_auth=error&reason=${encodeURIComponent((err as Error).message)}`
+      );
+    }
+  });
+
+  app.post('/api/auth/poe/unbind', async () => {
+    const status = await poeAccount.unbind();
+    return { ok: true, status };
+  });
+
+  app.get('/api/account/characters', async (_req, reply) => {
+    try {
+      const rawChars = await poeAccount.fetchCharacters('poe2');
+      const characters = rawChars.map((ch) => {
+        const zh =
+          ASCENDANCY_ZH_TW[ch.className] ??
+          CLASS_ZH_TW[ch.className] ??
+          translateNameEnToZhTw(ch.className, dictIndex);
+        return {
+          ...ch,
+          classNameZhTw: zh || ch.className
+        };
+      });
+      return { ok: true, characters };
+    } catch (err) {
+      return reply.status(400).send({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  const runCharacterJsonImport = async (charObj: Record<string, unknown>) => {
+    const calc = await pobPool.importCharacterJson(charObj, BLANK_BUILD_XML);
+    const enriched = enrichCalcResult(calc, dictIndex);
+    const charName = typeof charObj.name === 'string' && charObj.name.trim() ? charObj.name.trim() : undefined;
+    const charLeague =
+      typeof charObj.league === 'string' && charObj.league.trim() ? charObj.league.trim() : undefined;
+    enriched.importMeta = {
+      sourceFormat: 'poe_account',
+      buildName: charName
+        ? charLeague
+          ? `${charName} (${charLeague})`
+          : charName
+        : `${enriched.buildInfo.className} - ${enriched.buildInfo.ascendancyName}`,
+      characterName: charName,
+      league: charLeague,
+      warnings: []
+    };
+    return enriched;
+  };
+
+  app.post<{ Params: { name: string } }>('/api/account/characters/:name/import', async (req, reply) => {
+    try {
+      const charData = await poeAccount.fetchCharacterDetail(req.params.name, 'poe2');
+      return await runCharacterJsonImport(charData);
+    } catch (err) {
+      return reply.status(400).send({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.post<{ Body: { characterJson?: string | Record<string, unknown> } }>(
+    '/api/account/import-character-json',
+    async (req, reply) => {
+      const raw = req.body?.characterJson;
+      if (!raw) {
+        return reply
+          .status(400)
+          .send({ ok: false, error: '请提供 GGG 官方角色 API 返回的 JSON 数据' });
+      }
+      try {
+        let parsed: unknown = raw;
+        if (typeof raw === 'string') {
+          parsed = JSON.parse(raw.trim());
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          return reply.status(400).send({ ok: false, error: '角色 JSON 格式不正确，应为 JSON 对象' });
+        }
+        const obj = parsed as Record<string, unknown>;
+        const charObj =
+          typeof obj.character === 'object' && obj.character !== null && !Array.isArray(obj.character)
+            ? (obj.character as Record<string, unknown>)
+            : obj;
+        return await runCharacterJsonImport(charObj);
+      } catch (err) {
+        return reply.status(400).send({ ok: false, error: (err as Error).message });
+      }
+    }
+  );
+
+  app.get('/api/history', async () => {
+    const items = await buildHistory.list();
+    return { ok: true, items };
+  });
+
+  app.post<{
+    Body: {
+      id?: string;
+      title?: string;
+      sourceFormat?: BuildHistorySource;
+      xml?: string;
+      calc?: CalcResult;
+      pinned?: boolean;
+    };
+  }>('/api/history', async (req, reply) => {
+    const xml = req.body?.xml?.trim();
+    if (!xml) {
+      return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
+    }
+    try {
+      let calc = req.body?.calc;
+      if (!calc || !calc.ok) {
+        const rawCalc = await pobPool.inspectXml(xml);
+        calc = enrichCalcResult(rawCalc, dictIndex);
+      }
+      if (!calc.ok) {
+        return reply.status(400).send({ ok: false, error: calc.error || '构筑校验失败' });
+      }
+      const item = await buildHistory.save({
+        id: req.body?.id,
+        title: req.body?.title,
+        sourceFormat: req.body?.sourceFormat,
+        xml,
+        calc,
+        pinned: req.body?.pinned
+      });
+      return { ok: true, item };
+    } catch (err) {
+      return reply.status(500).send({ ok: false, error: (err as Error).message });
+    }
+  });
+
+  app.patch<{
+    Params: { id: string };
+    Body: { title?: string; pinned?: boolean };
+  }>('/api/history/:id', async (req, reply) => {
+    const item = await buildHistory.updateMeta(req.params.id, {
+      title: req.body?.title,
+      pinned: req.body?.pinned
+    });
+    if (!item) {
+      return reply.status(404).send({ ok: false, error: '未找到指定历史构筑' });
+    }
+    return { ok: true, item };
+  });
+
+  app.delete<{ Params: { id: string } }>('/api/history/:id', async (req, reply) => {
+    const removed = await buildHistory.remove(req.params.id);
+    if (!removed) {
+      return reply.status(404).send({ ok: false, error: '未找到指定历史构筑' });
+    }
+    return { ok: true };
+  });
+
+  app.post<{ Params: { id: string } }>('/api/history/:id/load', async (req, reply) => {
+    const rec = await buildHistory.get(req.params.id);
+    if (!rec) {
+      return reply.status(404).send({ ok: false, error: '未找到指定历史构筑' });
+    }
+    const rawCalc = await pobPool.inspectXml(rec.xml);
+    const enriched = enrichCalcResult(rawCalc, dictIndex);
+    if (!enriched.ok) {
+      return reply.status(400).send({ ok: false, error: enriched.error || '加载历史构筑失败' });
+    }
+    const updatedSummary = await buildHistory.save({
+      id: rec.summary.id,
+      title: rec.summary.title,
+      sourceFormat: rec.summary.sourceFormat,
+      xml: rec.xml,
+      calc: enriched
+    });
+    const mappedSource: 'build' | 'xml' | 'pob_code' | 'url' | 'poe_account' =
+      rec.summary.sourceFormat === 'build' ||
+      rec.summary.sourceFormat === 'xml' ||
+      rec.summary.sourceFormat === 'pob_code' ||
+      rec.summary.sourceFormat === 'url' ||
+      rec.summary.sourceFormat === 'poe_account'
+        ? rec.summary.sourceFormat
+        : 'xml';
+    enriched.importMeta = {
+      sourceFormat: mappedSource,
+      buildName: updatedSummary.title,
+      warnings: []
+    };
+    return { ...enriched, historyItem: updatedSummary };
   });
 
   const port = Number(process.env.PORT ?? 3100);

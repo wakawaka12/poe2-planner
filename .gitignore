@@ -5,6 +5,8 @@ dist/
 
 # 运行时缓存（图标磁盘缓存等，随时可重建）
 data/cache/
+data/auth/
+data/history/
 data/*.sqlite
 data/*.sqlite-*
 
@@ -16,3 +18,4 @@ tools/
 .DS_Store
 .env
 .env.*
+!.env.example
