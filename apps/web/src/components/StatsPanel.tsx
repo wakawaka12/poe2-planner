@@ -1,10 +1,14 @@
+import { useMemo } from 'react';
 import type {
   ActiveSkillCalcDetails,
   BuildMutations,
   CalcResult,
   OffenceStats,
-  SkillGroupState
+  SkillGroupState,
+  TreeMetaResponse,
+  TreeNodeView
 } from '@poe2-planner/shared';
+import { computePassivePointBudget } from '../utils/passivePoints';
 import { formatTerm, type TermScriptMode } from '../utils/search';
 import { DamageAnalysisCard } from './DamageAnalysisCard';
 
@@ -12,6 +16,7 @@ interface StatsPanelProps {
   xml?: string;
   calc: CalcResult | null;
   prevCalc: CalcResult | null;
+  treeMeta?: TreeMetaResponse | null;
   termMode: TermScriptMode;
   loading?: boolean;
   inspectedSkill?: { groupIndex: number; activeIndex: number } | null;
@@ -130,12 +135,34 @@ export function StatsPanel({
   xml,
   calc,
   prevCalc,
+  treeMeta,
   termMode,
   loading,
   inspectedSkill,
   onInspectSkill,
   onMutate
 }: StatsPanelProps) {
+  const nodeById = useMemo(() => {
+    const map = new Map<number, TreeNodeView>();
+    for (const n of treeMeta?.nodes ?? []) map.set(n.id, n);
+    return map;
+  }, [treeMeta]);
+
+  const fallbackBudget = useMemo(() => {
+    const st = calc?.state;
+    if (!st || st.tree.passivePoints || nodeById.size === 0) return null;
+    return computePassivePointBudget(
+      st.tree.nodes,
+      st.tree.weaponSet1Nodes,
+      st.tree.weaponSet2Nodes,
+      nodeById,
+      {
+        level: st.level,
+        freeAllocatedSet: new Set(st.tree.freeAllocatedNodes ?? [])
+      }
+    );
+  }, [calc?.state, nodeById]);
+
   if (!calc) {
     return (
       <aside className="w-full lg:w-[320px] shrink-0 bg-[#111310] lg:border-l border-[#252922] p-4 text-xs text-[#8E9587]">
@@ -228,7 +255,7 @@ export function StatsPanel({
   const totalNodes = state?.tree.nodes.length ?? 0;
   const ws1Count = state?.tree.weaponSet1Nodes.length ?? 0;
   const ws2Count = state?.tree.weaponSet2Nodes.length ?? 0;
-  const pp = state?.tree.passivePoints;
+  const pp = state?.tree.passivePoints ?? fallbackBudget ?? undefined;
   const charLevel = state?.level ?? buildInfo.level ?? 1;
   const questMax = pp?.questPointsMax ?? 24;
   const maxRegular = pp?.maxRegularPoints ?? Math.max(0, charLevel - 1 + questMax);

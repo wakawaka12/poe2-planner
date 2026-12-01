@@ -65,7 +65,7 @@ const BLANK_BUILD_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="1" targetVersion="0_1" className="Witch" ascendClassName="None" characterLevelAutoMode="false" mainSocketGroup="1" viewMode="TREE"/>
   <Tree activeSpec="1">
-    <Spec title="Default" treeVersion="0_5" classId="5" ascendClassId="0" nodes=""/>
+    <Spec title="Default" treeVersion="0_5" classId="1" ascendClassId="0" nodes=""/>
   </Tree>
   <Skills activeSkillSet="1">
     <SkillSet id="1">

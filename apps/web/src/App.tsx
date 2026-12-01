@@ -63,7 +63,7 @@ const JewelSocketModal = lazy(() =>
 );
 
 const BUILD_XML_STORAGE_KEY = 'poe2_current_build_xml';
-const BUILD_CALC_STORAGE_KEY = 'poe2_current_build_calc_v1';
+const BUILD_CALC_STORAGE_KEY = 'poe2_current_build_calc_v2';
 
 function readCachedBuildSnapshot(): { xml: string; calc: CalcResult | null } {
   try {
@@ -71,7 +71,7 @@ function readCachedBuildSnapshot(): { xml: string; calc: CalcResult | null } {
     const rawCalc = localStorage.getItem(BUILD_CALC_STORAGE_KEY);
     if (savedXml && rawCalc) {
       const parsed = JSON.parse(rawCalc) as CalcResult;
-      if (parsed && parsed.ok && parsed.state) {
+      if (parsed && parsed.ok && parsed.state && parsed.state.tree?.passivePoints) {
         return { xml: savedXml, calc: { ...parsed, xml: savedXml } };
       }
     }
@@ -736,6 +736,7 @@ export function App() {
             xml={xml}
             calc={calc}
             prevCalc={prevCalc}
+            treeMeta={treeMeta}
             termMode={termMode}
             loading={loading}
             inspectedSkill={inspectedSkill}

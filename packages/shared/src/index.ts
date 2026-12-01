@@ -625,6 +625,8 @@ export interface TreeNodeView {
   isKeystone: boolean;
   isJewelSocket: boolean;
   isAscendancyStart?: boolean;
+  isFreeAllocate?: boolean;
+  isMultipleChoiceOption?: boolean;
   ascendancyName?: string;
   classesStart?: string[];
   classesStartZhTw?: string[];

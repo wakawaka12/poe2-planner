@@ -25,6 +25,8 @@ interface RawTreeNode {
   isKeystone?: boolean;
   isJewelSocket?: boolean;
   isAscendancyStart?: boolean;
+  isFreeAllocate?: boolean;
+  isMultipleChoiceOption?: boolean;
   isSwitchable?: boolean;
   isOnlyImage?: boolean;
   ascendancyName?: string;
@@ -179,6 +181,8 @@ export async function loadTreeMeta(
       isKeystone: Boolean(rawNode.isKeystone),
       isJewelSocket: Boolean(rawNode.isJewelSocket),
       isAscendancyStart: Boolean(rawNode.isAscendancyStart),
+      ...(rawNode.isFreeAllocate ? { isFreeAllocate: true } : {}),
+      ...(rawNode.isMultipleChoiceOption ? { isMultipleChoiceOption: true } : {}),
       ascendancyName: rawNode.ascendancyName,
       classesStart,
       classesStartZhTw,

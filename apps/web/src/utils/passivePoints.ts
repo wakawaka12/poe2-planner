@@ -40,15 +40,17 @@ export function computePassivePointBudget(
   for (const id of allocatedIds) {
     const node = nodeById.get(id);
     if (!node) continue;
-    // 职业起点、升华起点及免费授予节点不计入天赋点消耗
+    // 职业起点、升华起点及免费授予节点不计入天赋点消耗（对齐 PoB2 PassiveSpec:CountAllocNodes）
     if ((node.classesStart && node.classesStart.length > 0) || node.isAscendancyStart) {
       continue;
     }
-    if (freeSet?.has(id)) {
+    if (node.isFreeAllocate || freeSet?.has(id)) {
       continue;
     }
     if (node.ascendancyName) {
-      ascUsed += 1;
+      if (!node.isMultipleChoiceOption) {
+        ascUsed += 1;
+      }
       continue;
     }
     if (ws1Set.has(id)) {
