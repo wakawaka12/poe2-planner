@@ -387,8 +387,125 @@ const ITEM_CLASS_EN_TO_ZH: Record<string, string> = (() => {
   map['sceptre'] = '權杖';
   map['focus'] = '法器';
   map['body armour'] = '胸甲';
+  map['talisman'] = '魔符';
+  map['talismans'] = '魔符';
+  map['life flask'] = '生命藥劑';
+  map['mana flask'] = '魔力藥劑';
   return map;
 })();
+
+const TWO_HAND_WEAPON_BASE_TYPES = new Set([
+  'two hand swords',
+  'two hand sword',
+  'two hand axes',
+  'two hand axe',
+  'two hand maces',
+  'two hand mace',
+  'staves',
+  'staff',
+  'quarterstaves',
+  'quarterstaff',
+  'bows',
+  'bow',
+  'crossbows',
+  'crossbow',
+  'talismans',
+  'talisman'
+]);
+
+const ONE_HAND_WEAPON_BASE_TYPES = new Set([
+  'one hand swords',
+  'one hand sword',
+  'one hand axes',
+  'one hand axe',
+  'one hand maces',
+  'one hand mace',
+  'wands',
+  'wand',
+  'sceptres',
+  'sceptre',
+  'daggers',
+  'dagger',
+  'claws',
+  'claw',
+  'spears',
+  'spear',
+  'flails',
+  'flail',
+  'thrusting one hand swords',
+  'rune daggers'
+]);
+
+const OFFHAND_BASE_TYPES = new Set([
+  'shields',
+  'shield',
+  'foci',
+  'focus',
+  'quivers',
+  'quiver',
+  'bucklers',
+  'buckler'
+]);
+
+/**
+ * 根据 PoE2 / PoB2 物品分类名解析所有合法穿戴槽位及是否为珠宝
+ */
+export function resolveSlotsFromItemClass(itemClassEn: string): {
+  slots: string[];
+  isJewel: boolean;
+} {
+  const low = (itemClassEn || '').trim().toLowerCase();
+  if (!low) return { slots: [], isJewel: false };
+  if (low === 'jewels' || low === 'jewel') {
+    return { slots: [], isJewel: true };
+  }
+  if (low === 'body armours' || low === 'body armour') {
+    return { slots: ['Body Armour'], isJewel: false };
+  }
+  if (low === 'helmets' || low === 'helmet') {
+    return { slots: ['Helmet'], isJewel: false };
+  }
+  if (low === 'gloves') {
+    return { slots: ['Gloves'], isJewel: false };
+  }
+  if (low === 'boots') {
+    return { slots: ['Boots'], isJewel: false };
+  }
+  if (low === 'amulets' || low === 'amulet') {
+    return { slots: ['Amulet'], isJewel: false };
+  }
+  if (low === 'rings' || low === 'ring') {
+    return { slots: ['Ring 1', 'Ring 2', 'Ring 3'], isJewel: false };
+  }
+  if (low === 'belts' || low === 'belt') {
+    return { slots: ['Belt'], isJewel: false };
+  }
+  if (low === 'life flasks' || low === 'life flask') {
+    return { slots: ['Flask 1'], isJewel: false };
+  }
+  if (low === 'mana flasks' || low === 'mana flask') {
+    return { slots: ['Flask 2'], isJewel: false };
+  }
+  if (low === 'utility flasks' || low === 'flasks' || low === 'flask') {
+    return { slots: ['Flask 1', 'Flask 2'], isJewel: false };
+  }
+  if (low === 'charms' || low === 'charm') {
+    return { slots: ['Charm 1', 'Charm 2', 'Charm 3'], isJewel: false };
+  }
+  if (OFFHAND_BASE_TYPES.has(low)) {
+    return { slots: ['Weapon 2', 'Weapon 2 Swap'], isJewel: false };
+  }
+  if (TWO_HAND_WEAPON_BASE_TYPES.has(low)) {
+    return { slots: ['Weapon 1', 'Weapon 1 Swap'], isJewel: false };
+  }
+  if (ONE_HAND_WEAPON_BASE_TYPES.has(low)) {
+    return {
+      slots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'],
+      isJewel: false
+    };
+  }
+  return { slots: [], isJewel: false };
+}
 
 const ITEM_CLASS_ZH_ALIAS: Record<string, string> = {
   ...ITEM_CLASS_ZH_TO_EN,
@@ -886,6 +1003,8 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
   if (corruptedLine) outLines.push(corruptedLine);
   if (mirroredLine) outLines.push(mirroredLine);
 
+  const slotInfo = resolveSlotsFromItemClass(itemClassEn);
+
   return {
     rarity,
     itemClassEn,
@@ -895,7 +1014,12 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
     baseNameEn,
     englishItemText: outLines.join('\n'),
     parsedMods,
-    unparsedLines
+    unparsedLines,
+    ...(slotInfo.slots.length > 0
+      ? { suggestedSlots: slotInfo.slots, primarySlot: slotInfo.slots[0] }
+      : {}),
+    ...(itemClassEn ? { resolvedBaseType: itemClassEn } : {}),
+    ...(slotInfo.isJewel ? { isJewel: true } : {})
   };
 }
 

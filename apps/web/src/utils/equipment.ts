@@ -1,4 +1,9 @@
-import type { EquippedItemState, ItemModKind, RuneMetaItem } from '@poe2-planner/shared';
+import type {
+  EquippedItemState,
+  ItemModKind,
+  ParsedItemResult,
+  RuneMetaItem
+} from '@poe2-planner/shared';
 
 export const SLOT_LABELS_ZH: Record<string, string> = {
   'Weapon 1': '主手武器 (武器集 1)',
@@ -132,4 +137,63 @@ export function getValidRunesForSlot(
     }
   }
   return result;
+}
+
+export function getSlotDisplayName(slotName: string): string {
+  return SLOT_LABELS_ZH[slotName] ?? EXTRA_SLOT_LABELS_ZH[slotName] ?? slotName;
+}
+
+export function pickBestTargetSlot(
+  parsed: ParsedItemResult,
+  currentSlot: string,
+  weaponSet: 1 | 2,
+  slotMap: Map<string, EquippedItemState>,
+  hasThirdRing: boolean
+): {
+  targetSlot: string | null;
+  availableSlots: string[];
+  autoSwitched: boolean;
+} {
+  if (parsed.isJewel) {
+    return { targetSlot: null, availableSlots: [], autoSwitched: false };
+  }
+
+  const rawSuggested = parsed.suggestedSlots ?? (parsed.primarySlot ? [parsed.primarySlot] : []);
+  const availableSlots = rawSuggested.filter(
+    (s) => s !== 'Ring 3' || hasThirdRing
+  );
+
+  if (availableSlots.length === 0) {
+    return { targetSlot: currentSlot || null, availableSlots: [], autoSwitched: false };
+  }
+
+  if (currentSlot && availableSlots.includes(currentSlot)) {
+    return { targetSlot: currentSlot, availableSlots, autoSwitched: false };
+  }
+
+  // 若包含武器槽位，优先遵循当前激活的武器套 (Weapon Set 1 / 2)
+  const hasWeaponSlots = availableSlots.some((s) => s.startsWith('Weapon '));
+  if (hasWeaponSlots) {
+    const preferredOrder =
+      weaponSet === 2
+        ? ['Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1', 'Weapon 2']
+        : ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'];
+    // 如果能放入主手且副手空着或是纯副手装备，按顺序选择；若主副手都可用且主手已有装备、副手空着则仍保持主手或优先空槽？通常优先当前武器套主手/唯一可用槽
+    const setMatched = preferredOrder.filter((s) => availableSlots.includes(s));
+    if (setMatched.length > 0) {
+      return { targetSlot: setMatched[0], availableSlots, autoSwitched: true };
+    }
+  }
+
+  // 戒指/护符等同类多槽位优先挑选空槽
+  const emptySlot = availableSlots.find((s) => {
+    const cur = slotMap.get(s);
+    return !cur || cur.id <= 0;
+  });
+  const picked = emptySlot ?? availableSlots[0];
+  return {
+    targetSlot: picked,
+    availableSlots,
+    autoSwitched: picked !== currentSlot
+  };
 }

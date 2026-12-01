@@ -29,8 +29,10 @@ import { ItemCompareCard } from './ItemCompareCard';
 import {
   EXTRA_SLOT_LABELS_ZH,
   getModKindBadgeClass,
+  getSlotDisplayName,
   getValidRunesForSlot,
   MOD_KIND_LABELS_ZH,
+  pickBestTargetSlot,
   RARITY_LABELS_ZH,
   SLOT_LABELS_ZH,
   toProxiedIconUrl
@@ -203,6 +205,7 @@ export function LeftPanel({
   const [parsing, setParsing] = useState(false);
   const [parsedPreview, setParsedPreview] = useState<ParsedItemResult | null>(null);
   const [parseError, setParseError] = useState<string>('');
+  const [slotDetectNote, setSlotDetectNote] = useState<string>('');
   const [comparing, setComparing] = useState(false);
   const [compareResult, setCompareResult] = useState<{
     title: string;
@@ -238,13 +241,43 @@ export function LeftPanel({
     if (!trimmed) {
       setParsedPreview(null);
       setParseError('');
+      setSlotDetectNote('');
       return;
     }
     setParsing(true);
     setParseError('');
+    setSlotDetectNote('');
     try {
       const res = await parseZhTwItemApi(trimmed);
-      setParsedPreview(res.parsed);
+      const parsed = res.parsed;
+      setParsedPreview(parsed);
+      setCompareResult(null);
+
+      const slotMap = new Map(
+        (buildState?.items ?? []).map((it) => [it.slotName, it])
+      );
+      const hasThirdRing = slotMap.has('Ring 3');
+      const decision = pickBestTargetSlot(parsed, selectedSlot, 1, slotMap, hasThirdRing);
+      if (parsed.isJewel) {
+        setSlotDetectNote('检测到珠宝，请直接在中间天赋树点击空珠宝孔镶嵌。');
+      } else if (decision.targetSlot && decision.autoSwitched) {
+        setSelectedSlot(decision.targetSlot);
+        const typeText =
+          formatTerm(parsed.itemClassZhTw, termMode) ||
+          parsed.resolvedBaseType ||
+          parsed.baseNameEn;
+        setSlotDetectNote(
+          `已自动识别：${typeText} → ${formatTerm(getSlotDisplayName(decision.targetSlot), termMode)}`
+        );
+      } else if (decision.targetSlot) {
+        const typeText =
+          formatTerm(parsed.itemClassZhTw, termMode) ||
+          parsed.resolvedBaseType ||
+          parsed.baseNameEn;
+        setSlotDetectNote(
+          `已识别：${typeText}（${formatTerm(getSlotDisplayName(decision.targetSlot), termMode)}）`
+        );
+      }
     } catch (err) {
       setParseError((err as Error).message);
       setParsedPreview(null);
@@ -677,9 +710,15 @@ export function LeftPanel({
                             </span>
                           </div>
                           <div className="flex justify-between border-b border-[#191D16] py-0.5">
-                            <span className="text-[#8E9587]">击中 DPS</span>
+                            <span className="text-[#8E9587]">
+                              {selectedAct.showAverage ? '折算综合 DPS' : '击中 DPS'}
+                            </span>
                             <span className="text-[#E6E8E3]">
-                              {Math.round(selectedAct.totalDps).toLocaleString('en-US')}
+                              {Math.round(
+                                selectedAct.showAverage
+                                  ? selectedAct.totalDps + selectedAct.totalDotDps
+                                  : selectedAct.totalDps
+                              ).toLocaleString('en-US')}
                             </span>
                           </div>
                           <div className="flex justify-between border-b border-[#191D16] py-0.5">
@@ -720,6 +759,21 @@ export function LeftPanel({
                               <span className="text-[#8E9587]">异常持续总 DPS</span>
                               <span className="text-[#FB923C]">
                                 {Math.round(selectedAct.totalDotDps).toLocaleString('en-US')}
+                              </span>
+                            </div>
+                          )}
+                          {selectedAct.activeTotemLimit && selectedAct.activeTotemLimit > 1 && (
+                            <div className="col-span-2 flex justify-between border-b border-[#191D16] py-0.5">
+                              <span className="text-[#8E9587]">
+                                全部图腾总 DPS（×{Math.round(selectedAct.activeTotemLimit)} 根）
+                              </span>
+                              <span className="text-[#00E676] font-semibold">
+                                {Math.round(
+                                  (selectedAct.showAverage
+                                    ? selectedAct.totalDps + selectedAct.totalDotDps
+                                    : selectedAct.combinedDps || selectedAct.totalDps) *
+                                    selectedAct.activeTotemLimit
+                                ).toLocaleString('en-US')}
                               </span>
                             </div>
                           )}
@@ -1204,6 +1258,21 @@ export function LeftPanel({
                 ))}
               </select>
             </div>
+
+            {slotDetectNote && (
+              <div
+                className={`px-2 py-1 text-[10px] border ${
+                  parsedPreview?.isJewel ||
+                  (parsedPreview?.suggestedSlots &&
+                    parsedPreview.suggestedSlots.length > 0 &&
+                    !parsedPreview.suggestedSlots.includes(selectedSlot))
+                    ? 'border-[#FFB800]/60 bg-[#1F1A0E] text-[#FFB800]'
+                    : 'border-[#00E676]/40 bg-[#0F1E16] text-[#00E676]'
+                }`}
+              >
+                {slotDetectNote}
+              </div>
+            )}
 
             <textarea
               rows={5}

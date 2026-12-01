@@ -193,7 +193,10 @@ export function StatsPanel({
         critChance: activeSkill.critChance,
         critMultiplier: activeSkill.critMultiplier,
         speed: activeSkill.speed,
+        hitSpeed: activeSkill.hitSpeed,
         hitChance: activeSkill.hitChance,
+        isTotem: activeSkill.isTotem,
+        activeTotemLimit: activeSkill.activeTotemLimit,
         igniteDps: activeSkill.igniteDps,
         bleedDps: activeSkill.bleedDps,
         poisonDps: activeSkill.poisonDps,
@@ -210,7 +213,10 @@ export function StatsPanel({
           critChance: prevSkillMatch.critChance,
           critMultiplier: prevSkillMatch.critMultiplier,
           speed: prevSkillMatch.speed,
+          hitSpeed: prevSkillMatch.hitSpeed,
           hitChance: prevSkillMatch.hitChance,
+          isTotem: prevSkillMatch.isTotem,
+          activeTotemLimit: prevSkillMatch.activeTotemLimit,
           igniteDps: prevSkillMatch.igniteDps,
           bleedDps: prevSkillMatch.bleedDps,
           poisonDps: prevSkillMatch.poisonDps,
@@ -373,12 +379,35 @@ export function StatsPanel({
               </div>
               <div className="mt-2 pt-2 border-t border-[#252922] flex items-center justify-between text-[11px]">
                 <span className="text-[#8E9587]">
-                  {averageOnly ? '按施法速度折算 DPS（均伤×速度）' : '直接击中 Total DPS'}
+                  {averageOnly
+                    ? displayOffence.totalDotDps > 0
+                      ? '按施法速度折算综合 DPS（击中+异常）'
+                      : '按施法速度折算 DPS（均伤×速度）'
+                    : '直接击中 Total DPS'}
                 </span>
                 <span className="text-[#E6E8E3]">
-                  {Math.round(displayOffence.totalDps).toLocaleString('en-US')}
+                  {Math.round(
+                    averageOnly
+                      ? displayOffence.totalDps + displayOffence.totalDotDps
+                      : displayOffence.totalDps
+                  ).toLocaleString('en-US')}
                 </span>
               </div>
+              {displayOffence.activeTotemLimit && displayOffence.activeTotemLimit > 1 && (
+                <div className="mt-1.5 pt-1.5 border-t border-[#1D211A] flex items-center justify-between text-[11px]">
+                  <span className="text-[#8E9587]">
+                    全部图腾总 DPS（×{Math.round(displayOffence.activeTotemLimit)} 根）
+                  </span>
+                  <span className="text-[#00E676] font-semibold">
+                    {Math.round(
+                      (averageOnly
+                        ? displayOffence.totalDps + displayOffence.totalDotDps
+                        : displayOffence.combinedDps || displayOffence.totalDps) *
+                        displayOffence.activeTotemLimit
+                    ).toLocaleString('en-US')}
+                  </span>
+                </div>
+              )}
             </>
           ) : activeSkill && activeSkill.spiritReserved > 0 ? (
             <>
@@ -469,6 +498,13 @@ export function StatsPanel({
             prevValue={prevDisplayOffence?.hitChance}
             suffix="%"
           />
+          {displayOffence.activeTotemLimit && displayOffence.activeTotemLimit > 0 && (
+            <StatRow
+              label="最大召唤图腾数"
+              value={displayOffence.activeTotemLimit}
+              prevValue={prevDisplayOffence?.activeTotemLimit}
+            />
+          )}
           {displayOffence.totalDotDps > 0 && (
             <StatRow
               label="持续异常总 DPS"

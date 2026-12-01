@@ -20,6 +20,7 @@ import {
   lookupRuneIcon,
   parsePobRawItemDetails,
   parseZhTwItem,
+  resolveSlotsFromItemClass,
   translateNameEnToZhTw,
   translateSkillLineEnToZhTw,
   translateSkillTagsEnToZhTw,
@@ -36,6 +37,7 @@ import type {
   UniqueItemTemplate
 } from '@poe2-planner/shared';
 import { BuildHistoryService } from './buildHistoryService.js';
+import { loadItemModPool } from './itemModPoolLoader.js';
 import { loadUniqueJewels } from './jewelLoader.js';
 import { PoeAccountService } from './poeAccountService.js';
 import { loadRunesMeta } from './runeLoader.js';
@@ -235,6 +237,10 @@ async function main() {
   const uniqueJewels = await loadUniqueJewels(REPO_ROOT, dictIndex);
   const uniqueItems: UniqueItemTemplate[] = await loadUniqueItems(REPO_ROOT, dictIndex);
   const runesMeta: RuneMetaItem[] = await loadRunesMeta(REPO_ROOT, dictIndex);
+  const itemModPool = await loadItemModPool(REPO_ROOT, dictIndex);
+  console.log(
+    `[server] 已装载可打造基底 ${itemModPool.bases.length} 件，原生词缀模板 ${itemModPool.allModsCount} 条`
+  );
 
   const gemsByRefMap = new Map<string, GemMetaItem>();
   for (const it of dictIndex.bundle.items) {
@@ -319,7 +325,8 @@ async function main() {
       ok: pingOk,
       treeNodes: treeMeta.nodes.length,
       gems: gemsMeta.length,
-      stats: dictIndex.bundle.stats.length
+      stats: dictIndex.bundle.stats.length,
+      itemBases: itemModPool.bases.length
     };
   });
 
@@ -332,6 +339,20 @@ async function main() {
   app.get('/api/meta/uniques', async () => ({ uniques: uniqueItems }));
 
   app.get('/api/meta/runes', async () => ({ runes: runesMeta }));
+
+  app.get('/api/meta/item-bases', async () => ({ ok: true, bases: itemModPool.bases }));
+
+  app.get<{ Querystring: { baseName?: string } }>('/api/meta/item-mods', async (req, reply) => {
+    const baseName = req.query?.baseName?.trim();
+    if (!baseName) {
+      return reply.status(400).send({ ok: false, error: '缺少 baseName 参数' });
+    }
+    const pool = itemModPool.getPoolForBase(baseName);
+    if (!pool) {
+      return reply.status(404).send({ ok: false, error: `未找到基底「${baseName}」` });
+    }
+    return pool;
+  });
 
   // 本地天赋树雪碧图集静态服务
   app.get('/api/assets/tree-icons-active.png', async (_, reply) => {
@@ -453,6 +474,49 @@ async function main() {
       return reply.status(400).send({ ok: false, error: '请粘贴国际服繁中装备文本' });
     }
     const parsed = parseZhTwItem(rawText, dictIndex);
+
+    // 结合 PoB2 原生基底表补充或修正智能穿戴槽位（兼容复制漏掉 Item Class 行及区分单/双手武器）
+    const baseCandidates = [parsed.baseNameEn, parsed.baseNameZhTw, parsed.nameZhTw]
+      .map((s) => (s || '').trim().toLowerCase())
+      .filter(Boolean);
+
+    let matchedBase = undefined as ReturnType<typeof itemModPool.baseByNameLower.get>;
+    let matchedJewel = false;
+    for (const candidate of baseCandidates) {
+      if (itemModPool.jewelNamesLower.has(candidate)) {
+        matchedJewel = true;
+        break;
+      }
+      const hit = itemModPool.baseByNameLower.get(candidate);
+      if (hit) {
+        matchedBase = hit;
+        break;
+      }
+    }
+
+    if (matchedJewel) {
+      parsed.isJewel = true;
+      parsed.suggestedSlots = [];
+      parsed.primarySlot = undefined;
+      parsed.resolvedBaseType = parsed.resolvedBaseType || 'Jewel';
+      if (!parsed.itemClassEn) parsed.itemClassEn = 'Jewels';
+      if (!parsed.itemClassZhTw) parsed.itemClassZhTw = '珠寶';
+    } else if (matchedBase) {
+      parsed.resolvedBaseType = matchedBase.type;
+      parsed.suggestedSlots = matchedBase.validSlots;
+      parsed.primarySlot = matchedBase.validSlots[0];
+      if (!parsed.itemClassEn) parsed.itemClassEn = matchedBase.type;
+      if (!parsed.itemClassZhTw) parsed.itemClassZhTw = matchedBase.type;
+    } else if ((!parsed.suggestedSlots || parsed.suggestedSlots.length === 0) && parsed.itemClassEn) {
+      const slotInfo = resolveSlotsFromItemClass(parsed.itemClassEn);
+      if (slotInfo.isJewel) {
+        parsed.isJewel = true;
+      } else if (slotInfo.slots.length > 0) {
+        parsed.suggestedSlots = slotInfo.slots;
+        parsed.primarySlot = slotInfo.slots[0];
+      }
+    }
+
     return { ok: true, parsed };
   });
 

@@ -83,6 +83,10 @@ export interface ParsedItemResult {
   englishItemText: string;
   parsedMods: ParsedModLine[];
   unparsedLines: string[];
+  suggestedSlots?: string[];
+  primarySlot?: string;
+  resolvedBaseType?: string;
+  isJewel?: boolean;
 }
 
 export interface OffenceStats {
@@ -93,6 +97,9 @@ export interface OffenceStats {
   critMultiplier: number;
   speed: number;
   hitChance: number;
+  hitSpeed?: number;
+  isTotem?: boolean;
+  activeTotemLimit?: number;
   igniteDps: number;
   bleedDps: number;
   poisonDps: number;
@@ -153,6 +160,8 @@ export interface ActiveSkillCalcDetails {
   isSpell: boolean;
   isCurse: boolean;
   isMinion: boolean;
+  isTotem?: boolean;
+  activeTotemLimit?: number;
   hasReservation: boolean;
   showAverage: boolean;
   totalDps: number;
@@ -161,6 +170,7 @@ export interface ActiveSkillCalcDetails {
   critChance: number;
   critMultiplier: number;
   speed: number;
+  hitSpeed?: number;
   hitChance: number;
   igniteDps: number;
   bleedDps: number;
@@ -664,3 +674,76 @@ export const CN_TW_ALIAS_MAP: Record<string, string[]> = {
   蓝耗: ['魔力消耗'],
   电球: ['電球']
 };
+
+export interface ItemBaseMeta {
+  name: string;
+  nameZhTw: string;
+  type: string;
+  subType?: string;
+  socketLimit: number;
+  tags: string[];
+  implicit?: string;
+  implicitZhTw?: string;
+  req?: {
+    level?: number;
+    str?: number;
+    dex?: number;
+    int?: number;
+  };
+  armourSummary?: {
+    armour?: number;
+    evasion?: number;
+    energyShield?: number;
+    ward?: number;
+    blockChance?: number;
+  };
+  weaponSummary?: {
+    physicalMin?: number;
+    physicalMax?: number;
+    critChance?: number;
+    attackRate?: number;
+  };
+  icon?: string;
+  validSlots: string[];
+}
+
+export type CraftModSource = 'explicit' | 'desecrated' | 'corrupted';
+export type CraftModAffixType = 'Prefix' | 'Suffix' | 'Corrupted';
+
+export interface CraftModRangeSpec {
+  lineIndex: number;
+  min: number;
+  max: number;
+  isFloat: boolean;
+}
+
+export interface CraftModTier {
+  id: string;
+  tierLabel: string;
+  affix: string;
+  affixType: CraftModAffixType;
+  source: CraftModSource;
+  level: number;
+  group: string;
+  linesEn: string[];
+  linesZhTw: string[];
+  ranges: CraftModRangeSpec[];
+}
+
+export interface CraftModFamily {
+  familyId: string;
+  source: CraftModSource;
+  affixType: CraftModAffixType;
+  group: string;
+  modTags: string[];
+  displayZhTw: string;
+  displayEn: string;
+  maxLevel: number;
+  tiers: CraftModTier[];
+}
+
+export interface ItemModPoolResponse {
+  ok: boolean;
+  base: ItemBaseMeta;
+  families: CraftModFamily[];
+}

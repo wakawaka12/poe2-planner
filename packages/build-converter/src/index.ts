@@ -1155,6 +1155,15 @@ export function convertBuildFileToPobXml(
       low === 'spellslinger'
     );
   };
+  const isContainerSkillName = (name: string) => {
+    const low = name.toLowerCase();
+    return (
+      isMetaTriggerName(low) ||
+      low === 'spell totem' ||
+      low === 'ancestral warrior totem' ||
+      low === 'blasphemy'
+    );
+  };
   let mainSocketGroup = 1;
   let bestGroupScore = -1;
 
@@ -1179,6 +1188,9 @@ export function convertBuildFileToPobXml(
 
     const gemLines = [makeGemXml(mainMeta)];
     let hasEmbeddedActive = false;
+    let activeSkillIndexInGroup = 1;
+    let firstEmbeddedDamageActiveIndex = 0;
+    let damageSupportCount = 0;
     for (const rawSup of supportList) {
       let supId = '';
       if (typeof rawSup === 'string') {
@@ -1194,12 +1206,32 @@ export function convertBuildFileToPobXml(
         if (unmappedGems.length < 8) unmappedGems.push(supId);
         continue;
       }
-      if (!supMeta.isSupport) hasEmbeddedActive = true;
+      if (!supMeta.isSupport) {
+        hasEmbeddedActive = true;
+        activeSkillIndexInGroup += 1;
+        if (
+          firstEmbeddedDamageActiveIndex === 0 &&
+          !NON_PRIMARY_SKILL_NAMES.has(supMeta.name.toLowerCase()) &&
+          !isContainerSkillName(supMeta.name)
+        ) {
+          firstEmbeddedDamageActiveIndex = activeSkillIndexInGroup;
+        }
+      } else {
+        const sLow = supMeta.name.toLowerCase();
+        if (!sLow.includes('blind') && !sLow.includes('mobility') && !sLow.includes('herald')) {
+          damageSupportCount += 1;
+        }
+      }
       gemLines.push(makeGemXml(supMeta));
     }
 
+    const targetMainActive =
+      isContainerSkillName(mainMeta.name) && firstEmbeddedDamageActiveIndex > 0
+        ? firstEmbeddedDamageActiveIndex
+        : 1;
+
     skillXmlParts.push(
-      `      <Skill enabled="true" slot="" mainActiveSkill="1" mainActiveSkillCalcs="1">\n${gemLines.join(
+      `      <Skill enabled="true" slot="" mainActiveSkill="${targetMainActive}" mainActiveSkillCalcs="${targetMainActive}">\n${gemLines.join(
         '\n'
       )}\n      </Skill>`
     );
@@ -1208,8 +1240,10 @@ export function convertBuildFileToPobXml(
     const lowName = mainMeta.name.toLowerCase();
     let score = 0;
     if (!mainMeta.isSupport) {
-      if (!NON_PRIMARY_SKILL_NAMES.has(lowName) && !isMetaTriggerName(lowName)) {
-        score = 100 + gemLines.length;
+      if (lowName === 'spell totem' && firstEmbeddedDamageActiveIndex > 0) {
+        score = 120 + gemLines.length * 2 + damageSupportCount;
+      } else if (!NON_PRIMARY_SKILL_NAMES.has(lowName) && !isMetaTriggerName(lowName)) {
+        score = 100 + gemLines.length * 2 + damageSupportCount;
       } else if (isMetaTriggerName(lowName) && hasEmbeddedActive) {
         score = 50 + gemLines.length;
       } else if (!NON_PRIMARY_SKILL_NAMES.has(lowName)) {

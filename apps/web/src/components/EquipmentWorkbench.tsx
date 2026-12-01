@@ -6,6 +6,7 @@ import {
   Check,
   ClipboardPaste,
   Gem,
+  Hammer,
   Search,
   Sparkles,
   Swords,
@@ -16,6 +17,7 @@ import type {
   BuildState,
   CalcResult,
   EquippedItemState,
+  ItemBaseMeta,
   ItemCompareResult,
   ParsedItemResult,
   RuneMetaItem,
@@ -23,11 +25,14 @@ import type {
 } from '@poe2-planner/shared';
 import { compareItemApi, parseZhTwItemApi } from '../api';
 import { ItemCompareCard } from './ItemCompareCard';
+import { ItemModCraftPanel } from './ItemModCraftPanel';
 import {
   EXTRA_SLOT_LABELS_ZH,
   getModKindBadgeClass,
+  getSlotDisplayName,
   getValidRunesForSlot,
   MOD_KIND_LABELS_ZH,
+  pickBestTargetSlot,
   RARITY_LABELS_ZH,
   SLOT_LABELS_ZH,
   toProxiedIconUrl
@@ -45,6 +50,7 @@ interface EquipmentWorkbenchProps {
   buildState: BuildState | null;
   runesMeta: RuneMetaItem[];
   uniquesMeta: UniqueItemTemplate[];
+  itemBasesMeta: ItemBaseMeta[];
   loading: boolean;
   termMode: TermScriptMode;
   onMutate: (mutations: BuildMutations) => void;
@@ -125,6 +131,7 @@ export function EquipmentWorkbench({
   buildState,
   runesMeta,
   uniquesMeta,
+  itemBasesMeta,
   loading,
   termMode,
   onMutate,
@@ -133,7 +140,8 @@ export function EquipmentWorkbench({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const [weaponSet, setWeaponSet] = useState<1 | 2>(1);
   const [selectedSlot, setSelectedSlot] = useState<string>('Body Armour');
-  const [inspectorTab, setInspectorTab] = useState<'detail' | 'uniques' | 'paste'>('detail');
+  const [inspectorTab, setInspectorTab] = useState<'detail' | 'uniques' | 'paste' | 'craft'>('detail');
+  const [slotDetectNote, setSlotDetectNote] = useState<string>('');
 
   // 悬停游戏风浮窗状态
   const [hoveredSlotName, setHoveredSlotName] = useState<string | null>(null);
@@ -251,13 +259,45 @@ export function EquipmentWorkbench({
     if (!trimmed) {
       setParsedPreview(null);
       setParseError('');
+      setSlotDetectNote('');
       return;
     }
     setParsing(true);
     setParseError('');
+    setSlotDetectNote('');
     try {
       const res = await parseZhTwItemApi(trimmed);
-      setParsedPreview(res.parsed);
+      const parsed = res.parsed;
+      setParsedPreview(parsed);
+      setCompareState(null);
+
+      const decision = pickBestTargetSlot(
+        parsed,
+        selectedSlot,
+        weaponSet,
+        slotMap,
+        hasThirdRing
+      );
+      if (parsed.isJewel) {
+        setSlotDetectNote('检测到这是珠宝，请切回天赋树视图点击空珠宝孔进行镶嵌。');
+      } else if (decision.targetSlot && decision.autoSwitched) {
+        handleSelectSlot(decision.targetSlot);
+        const typeText =
+          formatTerm(parsed.itemClassZhTw, termMode) ||
+          parsed.resolvedBaseType ||
+          parsed.baseNameEn;
+        setSlotDetectNote(
+          `已自动识别「${typeText}」，已为您切换到「${formatTerm(getSlotDisplayName(decision.targetSlot), termMode)}」`
+        );
+      } else if (decision.targetSlot) {
+        const typeText =
+          formatTerm(parsed.itemClassZhTw, termMode) ||
+          parsed.resolvedBaseType ||
+          parsed.baseNameEn;
+        setSlotDetectNote(
+          `识别为「${typeText}」，适用槽位：${formatTerm(getSlotDisplayName(decision.targetSlot), termMode)}`
+        );
+      }
     } catch (err) {
       setParseError((err as Error).message);
       setParsedPreview(null);
@@ -580,8 +620,8 @@ export function EquipmentWorkbench({
           )}
         </div>
 
-        {/* 右侧三合一操作 Tabs */}
-        <div className="grid grid-cols-3 border-b border-[#252922] bg-[#111310] shrink-0">
+        {/* 右侧四合一操作 Tabs */}
+        <div className="grid grid-cols-4 border-b border-[#252922] bg-[#111310] shrink-0">
           <button
             type="button"
             onClick={() => setInspectorTab('detail')}
@@ -592,7 +632,19 @@ export function EquipmentWorkbench({
             }`}
           >
             <Sparkles className="w-3 h-3" />
-            详情与符文
+            详情符文
+          </button>
+          <button
+            type="button"
+            onClick={() => setInspectorTab('craft')}
+            className={`py-2 text-[11px] font-medium flex items-center justify-center gap-1 border-r border-[#252922] cursor-pointer ${
+              inspectorTab === 'craft'
+                ? 'bg-[#171A15] text-[#FFB800] border-b-2 border-b-[#FFB800]'
+                : 'text-[#8E9587] hover:text-[#E6E8E3]'
+            }`}
+          >
+            <Hammer className="w-3 h-3" />
+            词条打造
           </button>
           <button
             type="button"
@@ -604,7 +656,7 @@ export function EquipmentWorkbench({
             }`}
           >
             <BookOpen className="w-3 h-3" />
-            传奇库 ({slotUniques.length})
+            传奇 ({slotUniques.length})
           </button>
           <button
             type="button"
@@ -616,7 +668,7 @@ export function EquipmentWorkbench({
             }`}
           >
             <ClipboardPaste className="w-3 h-3" />
-            繁中粘贴
+            粘贴装备
           </button>
         </div>
 
@@ -980,7 +1032,26 @@ export function EquipmentWorkbench({
             </>
           )}
 
-          {/* Tab 2: 按当前槽位过滤的 PoB2 传奇装备库 */}
+          {/* Tab 2: 市集风词条打造器 */}
+          {inspectorTab === 'craft' && (
+            <ItemModCraftPanel
+              selectedSlot={selectedSlot}
+              selectedSlotLabel={selectedSlotLabel}
+              activeSlotState={activeSlotState}
+              itemBases={itemBasesMeta}
+              xml={xml}
+              loading={loading}
+              comparing={comparing}
+              termMode={termMode}
+              onCompareCandidate={handleCompareCandidate}
+              onEquipCrafted={(rawText) => {
+                setCompareState(null);
+                onMutate({ equipItem: { slotName: selectedSlot, rawText } });
+              }}
+            />
+          )}
+
+          {/* Tab 3: 按当前槽位过滤的 PoB2 传奇装备库 */}
           {inspectorTab === 'uniques' && (
             <div className="space-y-2.5">
               <div className="flex items-center gap-2 bg-[#111310] border border-[#252922] px-2.5 py-1.5">
@@ -1081,7 +1152,7 @@ export function EquipmentWorkbench({
               <div className="flex items-center justify-between text-xs">
                 <span className="text-[#8E9587] flex items-center gap-1.5">
                   <Swords className="w-3.5 h-3.5 text-[#FFB800]" />
-                  将直接穿戴到「{selectedSlotLabel}」
+                  目标槽位：「{selectedSlotLabel}」
                 </span>
                 <button
                   type="button"
@@ -1094,6 +1165,45 @@ export function EquipmentWorkbench({
                   填入测试戒指
                 </button>
               </div>
+
+              {slotDetectNote && (
+                <div
+                  className={`px-2 py-1.5 text-[11px] border ${
+                    parsedPreview?.isJewel ||
+                    (parsedPreview?.suggestedSlots &&
+                      parsedPreview.suggestedSlots.length > 0 &&
+                      !parsedPreview.suggestedSlots.includes(selectedSlot))
+                      ? 'border-[#FFB800]/60 bg-[#1F1A0E] text-[#FFB800]'
+                      : 'border-[#00E676]/40 bg-[#0F1E16] text-[#00E676]'
+                  }`}
+                >
+                  {slotDetectNote}
+                </div>
+              )}
+
+              {parsedPreview?.suggestedSlots &&
+                parsedPreview.suggestedSlots.filter((s) => s !== 'Ring 3' || hasThirdRing).length >
+                  1 && (
+                  <div className="flex items-center flex-wrap gap-1 text-[10px]">
+                    <span className="text-[#8E9587]">可选槽位:</span>
+                    {parsedPreview.suggestedSlots
+                      .filter((s) => s !== 'Ring 3' || hasThirdRing)
+                      .map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => handleSelectSlot(s)}
+                          className={`px-1.5 py-0.5 border cursor-pointer ${
+                            selectedSlot === s
+                              ? 'border-[#FFB800] bg-[#1F1A0E] text-[#FFB800] font-medium'
+                              : 'border-[#252922] bg-[#141713] text-[#8E9587] hover:text-[#E6E8E3]'
+                          }`}
+                        >
+                          {formatTerm(getSlotDisplayName(s), termMode)}
+                        </button>
+                      ))}
+                  </div>
+                )}
 
               <textarea
                 rows={7}

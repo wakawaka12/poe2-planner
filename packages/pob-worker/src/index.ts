@@ -81,7 +81,10 @@ export class PobWorkerPool {
     this.bridgeScript =
       options.bridgeScript ?? join(WORKER_PKG_DIR, 'lua', 'HeadlessBridge.lua');
     this.startupTimeoutMs = options.startupTimeoutMs ?? 15000;
-    this.requestTimeoutMs = options.requestTimeoutMs ?? 5000;
+    const envTimeout = Number(process.env.POB_REQUEST_TIMEOUT_MS);
+    this.requestTimeoutMs =
+      options.requestTimeoutMs ??
+      (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : 15000);
   }
 
   async start(): Promise<void> {

@@ -5,7 +5,9 @@ import type {
   CalcResult,
   DamageAnalysisResult,
   GemMetaItem,
+  ItemBaseMeta,
   ItemCompareResult,
+  ItemModPoolResponse,
   NodePowerResult,
   ParsedItemResult,
   PoeAccountStatus,
@@ -49,6 +51,16 @@ export function fetchUniquesMeta(): Promise<{ uniques: UniqueItemTemplate[] }> {
 
 export function fetchRunesMeta(): Promise<{ runes: RuneMetaItem[] }> {
   return requestJson<{ runes: RuneMetaItem[] }>('/api/meta/runes');
+}
+
+export function fetchItemBasesMeta(): Promise<{ ok: boolean; bases: ItemBaseMeta[] }> {
+  return requestJson<{ ok: boolean; bases: ItemBaseMeta[] }>('/api/meta/item-bases');
+}
+
+export function fetchItemModPool(baseName: string): Promise<ItemModPoolResponse> {
+  return requestJson<ItemModPoolResponse>(
+    `/api/meta/item-mods?baseName=${encodeURIComponent(baseName)}`
+  );
 }
 
 export function fetchSampleBuild(): Promise<CalcResult> {

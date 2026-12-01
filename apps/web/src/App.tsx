@@ -6,6 +6,7 @@ import type {
   BuildMutations,
   CalcResult,
   GemMetaItem,
+  ItemBaseMeta,
   PoeAccountStatus,
   RuneMetaItem,
   TreeMetaResponse,
@@ -19,6 +20,7 @@ import {
   fetchBlankBuild,
   fetchBuildHistoryApi,
   fetchGemsMeta,
+  fetchItemBasesMeta,
   fetchJewelsMeta,
   fetchPoeAccountStatus,
   fetchRunesMeta,
@@ -48,6 +50,7 @@ export function App() {
   const [jewelsMeta, setJewelsMeta] = useState<UniqueJewelTemplate[]>([]);
   const [uniquesMeta, setUniquesMeta] = useState<UniqueItemTemplate[]>([]);
   const [runesMeta, setRunesMeta] = useState<RuneMetaItem[]>([]);
+  const [itemBasesMeta, setItemBasesMeta] = useState<ItemBaseMeta[]>([]);
   const [mainView, setMainView] = useState<'tree' | 'equipment'>('tree');
   const [activeJewelNodeId, setActiveJewelNodeId] = useState<number | null>(null);
   const [inspectedSkill, setInspectedSkill] = useState<{
@@ -176,13 +179,14 @@ export function App() {
     let active = true;
     (async () => {
       try {
-        const [tree, gems, jewelsRes, uniquesRes, runesRes, sample, poeStatus, histList] =
+        const [tree, gems, jewelsRes, uniquesRes, runesRes, itemBasesRes, sample, poeStatus, histList] =
           await Promise.all([
             fetchTreeMeta(),
             fetchGemsMeta(),
             fetchJewelsMeta(),
             fetchUniquesMeta(),
             fetchRunesMeta(),
+            fetchItemBasesMeta().catch(() => ({ ok: false, bases: [] as ItemBaseMeta[] })),
             fetchSampleBuild(),
             fetchPoeAccountStatus().catch(() => null),
             fetchBuildHistoryApi().catch(() => [] as BuildHistorySummary[])
@@ -193,6 +197,7 @@ export function App() {
         setJewelsMeta(jewelsRes.jewels);
         setUniquesMeta(uniquesRes.uniques);
         setRunesMeta(runesRes.runes);
+        setItemBasesMeta(itemBasesRes.bases);
         if (poeStatus) setAccountStatus(poeStatus);
         setHistoryItems(histList);
 
@@ -586,6 +591,7 @@ export function App() {
               buildState={calc?.state ?? null}
               runesMeta={runesMeta}
               uniquesMeta={uniquesMeta}
+              itemBasesMeta={itemBasesMeta}
               loading={loading}
               termMode={termMode}
               onMutate={(m) => void handleMutate(m)}

@@ -514,6 +514,16 @@ local function extract_calc_result()
   local ascendancyName = (build and build.spec and build.spec.curAscendClassName) or ""
   local level = (build and build.characterLevel) or 1
 
+  local mainSk = build and build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.player and build.calcsTab.mainEnv.player.mainSkill
+  local mainSt = (mainSk and mainSk.skillTypes) or {}
+  local mainSf = (mainSk and mainSk.activeEffect and mainSk.activeEffect.statSet and mainSk.activeEffect.statSet.skillFlags)
+    or (mainSk and mainSk.skillFlags)
+    or {}
+  local mainTotemCount = num(out.TotemsSummoned or out.ActiveTotemLimit)
+  local mainIsTotem = (mainSf.totem == true)
+    or (SkillType and SkillType.SummonsTotem and mainSt[SkillType.SummonsTotem] == true)
+    or (mainTotemCount > 0)
+
   return {
     buildInfo = {
       className = className,
@@ -527,8 +537,11 @@ local function extract_calc_result()
       hitAverage = num(out.AverageDamage or out.AverageHit),
       critChance = num(out.CritChance),
       critMultiplier = num(out.CritMultiplier),
-      speed = num(out.Speed),
+      speed = num(out.HitSpeed or out.Speed),
+      hitSpeed = num(out.HitSpeed),
       hitChance = num(out.HitChance),
+      isTotem = mainIsTotem,
+      activeTotemLimit = mainTotemCount > 0 and mainTotemCount or nil,
       igniteDps = num(out.IgniteDPS),
       bleedDps = num(out.BleedDPS),
       poisonDps = num(out.PoisonDPS),
@@ -720,6 +733,11 @@ local function extract_build_state()
             act.activeEffect and act.activeEffect.quality
           )
 
+          local totemCount = num(dmgOut.TotemsSummoned or dmgOut.ActiveTotemLimit or o.TotemsSummoned or o.ActiveTotemLimit)
+          local isTotemSkill = (sf.totem == true)
+            or (SkillType and SkillType.SummonsTotem and st[SkillType.SummonsTotem] == true)
+            or (totemCount > 0)
+
           activeSkillsByGroup[gIdx] = activeSkillsByGroup[gIdx] or json_array({})
           local activeList = activeSkillsByGroup[gIdx]
           table.insert(activeList, {
@@ -730,6 +748,8 @@ local function extract_build_state()
             isSpell = st[SkillType.Spell] == true,
             isCurse = st[SkillType.AppliesCurse] == true,
             isMinion = st[SkillType.CreatesMinion] == true,
+            isTotem = isTotemSkill,
+            activeTotemLimit = totemCount > 0 and totemCount or nil,
             hasReservation = st[SkillType.HasReservation] == true,
             showAverage = sf.showAverage == true,
             totalDps = num(dmgOut.TotalDPS),
@@ -737,7 +757,8 @@ local function extract_build_state()
             hitAverage = num(dmgOut.AverageDamage or dmgOut.AverageHit),
             critChance = num(dmgOut.CritChance),
             critMultiplier = num(dmgOut.CritMultiplier),
-            speed = num(dmgOut.Speed),
+            speed = num(dmgOut.HitSpeed or dmgOut.Speed),
+            hitSpeed = num(dmgOut.HitSpeed),
             hitChance = num(dmgOut.HitChance),
             igniteDps = num(dmgOut.IgniteDPS),
             bleedDps = num(dmgOut.BleedDPS),
