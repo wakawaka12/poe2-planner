@@ -36,6 +36,25 @@ export interface CompiledTextTemplate {
   textIndices: Set<number>;
 }
 
+export type CsdZhToken =
+  | { kind: 'slot'; slot: number }
+  | { kind: 'literal'; expected: number };
+
+export interface IndexedCsdZhCandidate {
+  en: string;
+  zh: string;
+  tokens: CsdZhToken[];
+  hasLeadingPlusEn: boolean;
+}
+
+export interface CompiledReverseTextTemplate {
+  en: string;
+  zh: string;
+  regex: RegExp;
+  placeholderIndices: number[];
+  textIndices: Set<number>;
+}
+
 export interface DictionaryIndex {
   bundle: DictionaryBundle;
   itemByZhTw: Map<string, ItemEntry[]>;
@@ -43,9 +62,12 @@ export interface DictionaryIndex {
   statByEnTemplate: Map<string, StatEntry>;
   gemByEnName: Map<string, ItemEntry>;
   nameEnToZhTw: Map<string, string>;
+  nameZhTwToEn: Map<string, string>;
   descEnToZhTw: Map<string, string>;
   csdTemplateByKey: Map<string, CsdStatVariant[]>;
+  csdByNormZhTemplate: Map<string, IndexedCsdZhCandidate[]>;
   csdTextTemplates: CompiledTextTemplate[];
+  csdReverseTextTemplates: CompiledReverseTextTemplate[];
   iconByNsAndName: Map<string, string>;
   iconByName: Map<string, string>;
   fallbackIconByCategory: Map<string, string>;
@@ -97,6 +119,93 @@ function compileTextTemplate(tpl: {
     placeholderIndices,
     textIndices
   };
+}
+
+function compileReverseTextTemplate(tpl: {
+  en?: string;
+  zh?: string;
+  text?: number[];
+}): CompiledReverseTextTemplate | null {
+  if (!tpl.en || !tpl.zh) return null;
+  const textIndices = new Set<number>(tpl.text ?? []);
+  const placeholderIndices: number[] = [];
+  const parts: string[] = [];
+  const reToken = /\{(\d+)\}/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  const escapeZhLiteral = (literal: string): string =>
+    escapeRegExp(literal)
+      .replace(/\\?\s+/g, '\\s*')
+      .replace(/，|,/g, '[，,]')
+      .replace(/：|:/g, '[：:]');
+
+  while ((match = reToken.exec(tpl.zh)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(escapeZhLiteral(tpl.zh.slice(lastIndex, match.index)));
+    }
+    const idx = Number(match[1]);
+    placeholderIndices.push(idx);
+    parts.push(textIndices.has(idx) ? '(.+?)' : '([+-]?\\d+(?:\\.\\d+)?)');
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < tpl.zh.length) {
+    parts.push(escapeZhLiteral(tpl.zh.slice(lastIndex)));
+  }
+
+  return {
+    en: tpl.en,
+    zh: tpl.zh,
+    regex: new RegExp(`^\\s*${parts.join('')}\\s*$`),
+    placeholderIndices,
+    textIndices
+  };
+}
+
+function indexCsdZhVariant(
+  variant: CsdStatVariant,
+  target: Map<string, IndexedCsdZhCandidate[]>
+): void {
+  const en = variant.en?.trim();
+  const zh = variant.zh?.trim();
+  if (!en || !zh) return;
+  if (en.includes('\n') || zh.includes('\n')) return;
+  if (/[<>@]/.test(en) || /[<>@]/.test(zh)) return;
+  if (/\{(?!\d+\})/.test(en) || /\{(?!\d+\})/.test(zh)) return;
+
+  const tokens: CsdZhToken[] = [];
+  const zhPattern = zh.replace(/\{(\d+)\}|([+-]?\d+(?:\.\d+)?)/g, (_m, slotStr, numStr) => {
+    if (slotStr !== undefined) {
+      tokens.push({ kind: 'slot', slot: Number(slotStr) });
+    } else if (numStr !== undefined) {
+      tokens.push({ kind: 'literal', expected: Number(numStr) });
+    }
+    return '#';
+  });
+
+  const candidate: IndexedCsdZhCandidate = {
+    en,
+    zh,
+    tokens,
+    hasLeadingPlusEn: /^\+\{\d+\}/.test(en)
+  };
+
+  const addKey = (key: string) => {
+    if (!key) return;
+    const list = target.get(key) ?? [];
+    list.push(candidate);
+    target.set(key, list);
+  };
+
+  const primaryKey = normalizeMatcherKey(zhPattern);
+  addKey(primaryKey);
+
+  if (zhPattern.includes('+#')) {
+    const noPlusKey = normalizeMatcherKey(zhPattern.replace(/\+#/g, '#'));
+    if (noPlusKey !== primaryKey) {
+      addKey(noPlusKey);
+    }
+  }
 }
 
 function normalizeEnTemplateKey(text: string): string {
@@ -182,13 +291,23 @@ export async function loadDictionaries(dictDir: string): Promise<DictionaryIndex
 
   const gemByEnName = new Map<string, ItemEntry>();
   const nameEnToZhTw = new Map<string, string>();
+  const nameZhTwToEn = new Map<string, string>();
   const iconByNsAndName = new Map<string, string>();
   const iconByName = new Map<string, string>();
   const fallbackIconByCategory = new Map<string, string>();
 
+  // 优先录入装备/传奇/技能宝石基础名称映射
   for (const item of bundle.items) {
     if (item.refName && item.name) {
-      nameEnToZhTw.set(item.refName.trim().toLowerCase(), item.name.trim());
+      const zhName = item.name.trim();
+      const enName = item.refName.trim();
+      nameEnToZhTw.set(enName.toLowerCase(), zhName);
+      if (
+        (item.namespace === 'ITEM' || item.namespace === 'UNIQUE' || item.namespace === 'GEM') &&
+        !nameZhTwToEn.has(zhName)
+      ) {
+        nameZhTwToEn.set(zhName, enName);
+      }
     }
     if (item.namespace === 'GEM' && item.refName) {
       gemByEnName.set(item.refName.toLowerCase(), item);
@@ -213,11 +332,34 @@ export async function loadDictionaries(dictDir: string): Promise<DictionaryIndex
     }
   }
 
+  for (const item of bundle.items) {
+    if (item.refName && item.name) {
+      const zhName = item.name.trim();
+      if (!nameZhTwToEn.has(zhName)) {
+        nameZhTwToEn.set(zhName, item.refName.trim());
+      }
+    }
+  }
+
   for (const [k, v] of Object.entries(namesFile?.uiAuto ?? {})) {
-    if (k && v) nameEnToZhTw.set(k.trim().toLowerCase(), v.trim());
+    if (k && v) {
+      const enName = k.trim();
+      const zhName = v.trim();
+      nameEnToZhTw.set(enName.toLowerCase(), zhName);
+      if (!nameZhTwToEn.has(zhName)) {
+        nameZhTwToEn.set(zhName, enName);
+      }
+    }
   }
   for (const [k, v] of Object.entries(namesFile?.names ?? {})) {
-    if (k && v) nameEnToZhTw.set(k.trim().toLowerCase(), v.trim());
+    if (k && v) {
+      const enName = k.trim();
+      const zhName = v.trim();
+      nameEnToZhTw.set(enName.toLowerCase(), zhName);
+      if (!nameZhTwToEn.has(zhName)) {
+        nameZhTwToEn.set(zhName, enName);
+      }
+    }
   }
 
   const descEnToZhTw = new Map<string, string>();
@@ -228,11 +370,15 @@ export async function loadDictionaries(dictDir: string): Promise<DictionaryIndex
   }
 
   const csdTemplateByKey = new Map<string, CsdStatVariant[]>();
+  const csdByNormZhTemplate = new Map<string, IndexedCsdZhCandidate[]>();
   for (const [key, variants] of Object.entries(statTemplatesFile?.templates ?? {})) {
     if (!key || !Array.isArray(variants) || variants.length === 0) continue;
     const normKey = normalizeEnTemplateKey(key);
     if (!csdTemplateByKey.has(normKey)) {
       csdTemplateByKey.set(normKey, variants);
+    }
+    for (const variant of variants) {
+      indexCsdZhVariant(variant, csdByNormZhTemplate);
     }
   }
 
@@ -262,13 +408,21 @@ export async function loadDictionaries(dictDir: string): Promise<DictionaryIndex
     if (!csdTemplateByKey.has(tmplKey)) {
       csdTemplateByKey.set(tmplKey, variants);
     }
+    for (const variant of variants) {
+      indexCsdZhVariant(variant, csdByNormZhTemplate);
+    }
   }
 
   const csdTextTemplates: CompiledTextTemplate[] = [];
+  const csdReverseTextTemplates: CompiledReverseTextTemplate[] = [];
   for (const rawTpl of statTemplatesFile?.textTemplates ?? []) {
     const compiled = compileTextTemplate(rawTpl);
     if (compiled) {
       csdTextTemplates.push(compiled);
+    }
+    const reverseCompiled = compileReverseTextTemplate(rawTpl);
+    if (reverseCompiled) {
+      csdReverseTextTemplates.push(reverseCompiled);
     }
   }
 
@@ -279,9 +433,12 @@ export async function loadDictionaries(dictDir: string): Promise<DictionaryIndex
     statByEnTemplate,
     gemByEnName,
     nameEnToZhTw,
+    nameZhTwToEn,
     descEnToZhTw,
     csdTemplateByKey,
+    csdByNormZhTemplate,
     csdTextTemplates,
+    csdReverseTextTemplates,
     iconByNsAndName,
     iconByName,
     fallbackIconByCategory
@@ -530,6 +687,28 @@ const ITEM_CLASS_ZH_ALIAS: Record<string, string> = {
 
 type ModTag = ParsedModLine['tag'];
 
+/**
+ * 剥离 Ctrl+Alt+C 高级词缀说明中的行内随机区间或固定基准值，如 +156(150-164) -> +156
+ */
+function stripAdvancedRollRanges(text: string): string {
+  return text
+    .replace(
+      /([+-]?\d+(?:\.\d+)?)\(\s*[+-]?\d+(?:\.\d+)?\s*[-–]\s*[+-]?\d+(?:\.\d+)?\s*\)/g,
+      '$1'
+    )
+    .replace(/([+-]?\d+(?:\.\d+)?)\(\s*[+-]?\d+(?:\.\d+)?\s*\)/g, '$1');
+}
+
+function stripTrailingModQualifiers(text: string): string {
+  return text
+    .replace(/\s*\(augmented\)\s*$/i, '')
+    .replace(/\s*\(unscalable\)\s*$/i, '')
+    .replace(/\s*[—-]\s*Unscalable Value\s*$/i, '')
+    .replace(/\s*[—-]\s*無法變動的值\s*$/, '')
+    .replace(/\s*[—-]\s*无法变动的值\s*$/, '')
+    .trim();
+}
+
 function extractModTag(line: string): { clean: string; tag?: ModTag } {
   const tagMap: Array<[RegExp, ModTag]> = [
     [/\s*\((?:implicit|固定詞綴|固定词缀)\)\s*$/i, 'implicit'],
@@ -541,7 +720,7 @@ function extractModTag(line: string): { clean: string; tag?: ModTag } {
     [/\s*\((?:mutated|已突變|已突变)\)\s*$/i, 'mutated']
   ];
 
-  let clean = line.trim();
+  let clean = stripTrailingModQualifiers(line.trim());
   let tag: ModTag;
 
   for (const [re, t] of tagMap) {
@@ -552,15 +731,47 @@ function extractModTag(line: string): { clean: string; tag?: ModTag } {
     }
   }
 
-  // 剥离游戏内增强/无法调整等后缀标记
-  clean = clean
-    .replace(/\s*\(augmented\)\s*$/i, '')
-    .replace(/\s*\(unscalable\)\s*$/i, '')
-    .replace(/\s*—\s*無法變動的值\s*$/, '')
-    .replace(/\s*—\s*无法变动的值\s*$/, '')
-    .trim();
+  clean = stripTrailingModQualifiers(clean);
 
   return { clean, tag };
+}
+
+const ADVANCED_HEADER_KEYWORD_RE =
+  /(?:前綴|後綴|前缀|后缀|固定詞綴|固定词缀|附魔|傳奇詞綴|传奇词缀|瓦爾傳奇|瓦尔传奇|已工藝|已工艺|已褻瀆|已亵渎|已破裂|已突變|已突变|符文|Modifier|Enhancement|Rune|Implicit|Enchant|Prefix|Suffix|Unique)/i;
+
+/**
+ * 解析 Ctrl+Alt+C 高级词缀标头行（整行由 { ... } 包裹），提取附带的词缀类别标签
+ */
+function parseAdvancedModHeader(
+  line: string
+): { isHeader: true; tag?: ModTag } | { isHeader: false } {
+  const outerMatch = line.trim().match(/^\{\s*(.+?)\s*\}$/);
+  if (!outerMatch) return { isHeader: false };
+
+  const inner = outerMatch[1];
+  const prefixPart = inner.split(/["“「(\-—]/)[0]?.trim() ?? '';
+  if (!prefixPart || !ADVANCED_HEADER_KEYWORD_RE.test(prefixPart)) {
+    return { isHeader: false };
+  }
+
+  let tag: ModTag;
+  if (/符文|Rune/i.test(prefixPart)) {
+    tag = 'rune';
+  } else if (/附魔|Enhancement|Enchant/i.test(prefixPart)) {
+    tag = 'enchant';
+  } else if (/固定詞綴|固定词缀|Implicit/i.test(prefixPart)) {
+    tag = 'implicit';
+  } else if (/已褻瀆|已亵渎|Desecrated/i.test(prefixPart)) {
+    tag = 'desecrated';
+  } else if (/已破裂|Fractured/i.test(prefixPart)) {
+    tag = 'fractured';
+  } else if (/已工藝|已工艺|Crafted/i.test(prefixPart)) {
+    tag = 'crafted';
+  } else if (/已突變|已突变|瓦爾傳奇|瓦尔传奇|Mutated|Vaal Unique/i.test(prefixPart)) {
+    tag = 'mutated';
+  }
+
+  return { isHeader: true, tag };
 }
 
 function applyPobTagPrefix(text: string, tag?: ModTag): string {
@@ -594,78 +805,6 @@ function formatEnglishModFromRef(
   return applyPobTagPrefix(text, tag);
 }
 
-function matchStatLine(
-  rawLine: string,
-  index: DictionaryIndex
-): ParsedModLine | null {
-  const { clean, tag } = extractModTag(rawLine);
-  if (!clean) return null;
-
-  // 先尝试无数字的固定词缀直接匹配（如暴击时获得暴击球 value: 100）
-  const exactNorm = normalizeMatcherKey(clean);
-  const exactCandidates = index.statByNormTemplate.get(exactNorm);
-  if (exactCandidates && exactCandidates.length > 0) {
-    const chosen = exactCandidates[0];
-    const values = chosen.matcher.value !== undefined ? [chosen.matcher.value] : [];
-    return {
-      rawZhTw: rawLine,
-      englishText: formatEnglishModFromRef(chosen.entry.ref, values, false, tag),
-      statRef: chosen.entry.ref,
-      tag,
-      values
-    };
-  }
-
-  // 提取数值（支持小数、正负号，例如 +84, -10, 12.5）
-  const values: number[] = [];
-  const hadLeadingPlus = /^\s*\+\d/.test(clean) || /\s\+\d/.test(clean);
-  const templateStr = clean.replace(/([+-]?\d+(?:\.\d+)?)/g, (m) => {
-    values.push(Number(m));
-    return '#';
-  });
-
-  if (values.length === 0) {
-    return null;
-  }
-
-  const normKey = normalizeMatcherKey(templateStr);
-  const candidates = index.statByNormTemplate.get(normKey);
-  if (candidates && candidates.length > 0) {
-    // 优先匹配占位符数量完全一致的候选
-    const chosen =
-      candidates.find((c) => c.placeholderCount === values.length) ?? candidates[0];
-    const finalValues = chosen.matcher.negate ? values.map((v) => -v) : values;
-    return {
-      rawZhTw: rawLine,
-      englishText: formatEnglishModFromRef(chosen.entry.ref, finalValues, hadLeadingPlus, tag),
-      statRef: chosen.entry.ref,
-      tag,
-      values: finalValues
-    };
-  }
-
-  // 若带 + 号导致不匹配（如原文 "+25% 火焰抗性" 但模板为 "#% 火焰抗性" 或相反），剥除前缀 + 再试一次
-  const noPlusNorm = normalizeMatcherKey(
-    clean.replace(/([+-]?\d+(?:\.\d+)?)/g, '#').replace(/\+#/g, '#')
-  );
-  const fallbackCandidates = index.statByNormTemplate.get(noPlusNorm);
-  if (fallbackCandidates && fallbackCandidates.length > 0) {
-    const chosen =
-      fallbackCandidates.find((c) => c.placeholderCount === values.length) ??
-      fallbackCandidates[0];
-    const finalValues = chosen.matcher.negate ? values.map((v) => -v) : values;
-    return {
-      rawZhTw: rawLine,
-      englishText: formatEnglishModFromRef(chosen.entry.ref, finalValues, hadLeadingPlus, tag),
-      statRef: chosen.entry.ref,
-      tag,
-      values: finalValues
-    };
-  }
-
-  return null;
-}
-
 function lookupItemEn(nameZhTw: string, index: DictionaryIndex): ItemEntry | undefined {
   const candidates = index.itemByZhTw.get(nameZhTw.trim());
   if (!candidates || candidates.length === 0) return undefined;
@@ -673,6 +812,248 @@ function lookupItemEn(nameZhTw: string, index: DictionaryIndex): ItemEntry | und
     candidates.find((c) => c.namespace === 'ITEM' || c.namespace === 'UNIQUE') ??
     candidates[0]
   );
+}
+
+function lookupNameEn(nameZh: string, index: DictionaryIndex): string | undefined {
+  const trimmed = nameZh.trim();
+  if (!trimmed) return undefined;
+
+  const directItem = lookupItemEn(trimmed, index);
+  if (directItem?.refName) return directItem.refName;
+
+  const directName = index.nameZhTwToEn.get(trimmed);
+  if (directName) return directName;
+
+  const twText = cnToTwConverter(trimmed);
+  if (twText !== trimmed) {
+    const twItem = lookupItemEn(twText, index);
+    if (twItem?.refName) return twItem.refName;
+    const twName = index.nameZhTwToEn.get(twText);
+    if (twName) return twName;
+  }
+
+  return undefined;
+}
+
+function formatCsdCandidateToEnglish(
+  candidate: IndexedCsdZhCandidate,
+  values: number[],
+  hadLeadingPlus: boolean,
+  tag?: ModTag
+): string {
+  const slotValues = new Map<number, number>();
+  for (let i = 0; i < candidate.tokens.length; i++) {
+    const tok = candidate.tokens[i];
+    if (tok.kind === 'slot') {
+      slotValues.set(tok.slot, values[i] ?? 0);
+    }
+  }
+
+  let text = candidate.en.replace(/\{(\d+)\}/g, (_m, slotStr: string) => {
+    const val = slotValues.get(Number(slotStr));
+    return val !== undefined ? String(val) : '0';
+  });
+
+  text = text.replace(/^\+-/, '-').replace(/\s\+-/g, ' -');
+
+  if (hadLeadingPlus && /^\d/.test(text) && !text.startsWith('+') && (values[0] ?? 0) >= 0) {
+    text = `+${text}`;
+  }
+
+  return applyPobTagPrefix(text, tag);
+}
+
+function selectCsdZhCandidate(
+  candidates: IndexedCsdZhCandidate[] | undefined,
+  values: number[],
+  hadLeadingPlus: boolean
+): IndexedCsdZhCandidate | undefined {
+  if (!candidates || candidates.length === 0) return undefined;
+
+  const compatible = candidates.filter(
+    (c) =>
+      c.tokens.length === values.length &&
+      c.tokens.every((tok, idx) => tok.kind !== 'literal' || values[idx] === tok.expected)
+  );
+  if (compatible.length === 0) return undefined;
+  if (compatible.length === 1) return compatible[0];
+
+  const plusMatched = compatible.filter((c) => c.hasLeadingPlusEn === hadLeadingPlus);
+  const pool = plusMatched.length > 0 ? plusMatched : compatible;
+  if (pool.length === 1) return pool[0];
+
+  if (values.length === 1) {
+    const isSingular = Math.abs(values[0]) === 1;
+    const singularHit = pool.find((c) => !/\b(?:seconds?|times?|charges?|levels?|targets?|arrows?|fissures?|volleys?|enemies)\b/i.test(c.en) || /\b(?:second|time|charge|level|target|arrow|fissure|volley)\b(?!s)/i.test(c.en));
+    const pluralHit = pool.find((c) => /\b(?:seconds|times|charges|levels|targets|arrows|fissures|volleys)\b/i.test(c.en));
+    if (isSingular && singularHit) return singularHit;
+    if (!isSingular && pluralHit) return pluralHit;
+  }
+
+  return pool[0];
+}
+
+function matchStatLine(
+  rawLine: string,
+  index: DictionaryIndex,
+  inheritedTag?: ModTag
+): ParsedModLine | null {
+  const { clean, tag } = extractModTag(rawLine);
+  if (!clean) return null;
+  const effectiveTag = tag ?? inheritedTag;
+  const cleanNoRange = stripAdvancedRollRanges(clean);
+
+  const tryMatchZh = (text: string): ParsedModLine | null => {
+    // 1. 先尝试无数字的固定词缀直接匹配（如暴击时获得暴击球 value: 100）
+    const exactNorm = normalizeMatcherKey(text);
+    const exactCandidates = index.statByNormTemplate.get(exactNorm);
+    if (exactCandidates && exactCandidates.length > 0) {
+      const chosen = exactCandidates[0];
+      const values = chosen.matcher.value !== undefined ? [chosen.matcher.value] : [];
+      return {
+        rawZhTw: rawLine,
+        englishText: formatEnglishModFromRef(chosen.entry.ref, values, false, effectiveTag),
+        statRef: chosen.entry.ref,
+        tag: effectiveTag,
+        values
+      };
+    }
+
+    const exactCsdCandidates = index.csdByNormZhTemplate.get(exactNorm);
+    const exactCsd = exactCsdCandidates?.find((c) => c.tokens.length === 0);
+    if (exactCsd) {
+      return {
+        rawZhTw: rawLine,
+        englishText: applyPobTagPrefix(exactCsd.en, effectiveTag),
+        statRef: exactCsd.en,
+        tag: effectiveTag,
+        values: []
+      };
+    }
+
+    // 2. 提取数值（支持小数、正负号，例如 +84, -10, 12.5）
+    const values: number[] = [];
+    const hadLeadingPlus = /^\s*\+\d/.test(text) || /\s\+\d/.test(text);
+    const templateStr = text.replace(/([+-]?\d+(?:\.\d+)?)/g, (m) => {
+      values.push(Number(m));
+      return '#';
+    });
+
+    if (values.length > 0) {
+      const normKey = normalizeMatcherKey(templateStr);
+      const candidates = index.statByNormTemplate.get(normKey);
+      if (candidates && candidates.length > 0) {
+        // 优先匹配占位符数量完全一致的候选
+        const chosen =
+          candidates.find((c) => c.placeholderCount === values.length) ?? candidates[0];
+        const finalValues = chosen.matcher.negate ? values.map((v) => -v) : values;
+        return {
+          rawZhTw: rawLine,
+          englishText: formatEnglishModFromRef(
+            chosen.entry.ref,
+            finalValues,
+            hadLeadingPlus,
+            effectiveTag
+          ),
+          statRef: chosen.entry.ref,
+          tag: effectiveTag,
+          values: finalValues
+        };
+      }
+
+      // 若带 + 号导致不匹配（如原文 "+25% 火焰抗性" 但模板为 "#% 火焰抗性" 或相反），剥除前缀 + 再试一次
+      const noPlusNorm = normalizeMatcherKey(
+        text.replace(/([+-]?\d+(?:\.\d+)?)/g, '#').replace(/\+#/g, '#')
+      );
+      const fallbackCandidates = index.statByNormTemplate.get(noPlusNorm);
+      if (fallbackCandidates && fallbackCandidates.length > 0) {
+        const chosen =
+          fallbackCandidates.find((c) => c.placeholderCount === values.length) ??
+          fallbackCandidates[0];
+        const finalValues = chosen.matcher.negate ? values.map((v) => -v) : values;
+        return {
+          rawZhTw: rawLine,
+          englishText: formatEnglishModFromRef(
+            chosen.entry.ref,
+            finalValues,
+            hadLeadingPlus,
+            effectiveTag
+          ),
+          statRef: chosen.entry.ref,
+          tag: effectiveTag,
+          values: finalValues
+        };
+      }
+
+      // 2.5 回退至官方 .csd 繁中模板反向索引（解决游戏现行语序与旧词库差异）
+      const csdChosen =
+        selectCsdZhCandidate(index.csdByNormZhTemplate.get(normKey), values, hadLeadingPlus) ??
+        (noPlusNorm !== normKey
+          ? selectCsdZhCandidate(
+              index.csdByNormZhTemplate.get(noPlusNorm),
+              values,
+              hadLeadingPlus
+            )
+          : undefined);
+      if (csdChosen) {
+        return {
+          rawZhTw: rawLine,
+          englishText: formatCsdCandidateToEnglish(
+            csdChosen,
+            values,
+            hadLeadingPlus,
+            effectiveTag
+          ),
+          statRef: csdChosen.en,
+          tag: effectiveTag,
+          values
+        };
+      }
+    }
+
+    // 3. 含文本占位符反向模板匹配（如 配置{0}、全部{1}技能+{0}等級 等）
+    for (const tpl of index.csdReverseTextTemplates) {
+      const m = text.match(tpl.regex);
+      if (!m) continue;
+      const slotMap = new Map<number, string>();
+      const extractedValues: number[] = [];
+      for (let i = 0; i < tpl.placeholderIndices.length; i++) {
+        const slotIdx = tpl.placeholderIndices[i];
+        const rawVal = (m[i + 1] ?? '').trim();
+        if (tpl.textIndices.has(slotIdx)) {
+          slotMap.set(slotIdx, lookupNameEn(rawVal, index) ?? rawVal);
+        } else {
+          const numVal = Number(rawVal);
+          if (!Number.isNaN(numVal)) extractedValues.push(numVal);
+          slotMap.set(slotIdx, rawVal.replace(/^\+/, ''));
+        }
+      }
+      const enText = tpl.en
+        .replace(/\{(\d+)\}/g, (_, idxStr: string) => slotMap.get(Number(idxStr)) ?? '')
+        .trim();
+      return {
+        rawZhTw: rawLine,
+        englishText: applyPobTagPrefix(enText, effectiveTag),
+        statRef: tpl.en,
+        tag: effectiveTag,
+        values: extractedValues
+      };
+    }
+
+    return null;
+  };
+
+  const direct = tryMatchZh(cleanNoRange);
+  if (direct) return direct;
+
+  if (/[\u3400-\u9fff]/.test(cleanNoRange)) {
+    const twText = cnToTwConverter(cleanNoRange);
+    if (twText !== cleanNoRange) {
+      return tryMatchZh(twText);
+    }
+  }
+
+  return null;
 }
 
 const EN_MOD_PREFIX_RE =
@@ -683,15 +1064,18 @@ const EN_BOILERPLATE_RE =
 
 function matchEnglishStatLine(
   rawLine: string,
-  index: DictionaryIndex
+  index: DictionaryIndex,
+  inheritedTag?: ModTag
 ): ParsedModLine | null {
   const { clean, tag } = extractModTag(rawLine);
-  if (!clean || /[\u3400-\u9fff]/.test(clean) || EN_BOILERPLATE_RE.test(clean)) {
+  const cleanNoRange = stripAdvancedRollRanges(clean);
+  if (!cleanNoRange || /[\u3400-\u9fff]/.test(cleanNoRange) || EN_BOILERPLATE_RE.test(cleanNoRange)) {
     return null;
   }
+  const effectiveTag = tag ?? inheritedTag;
 
   // 处理 Grants Skill: Level 19 Mana Drain
-  const grantsMatch = clean.match(/^Grants\s+Skill:\s*(.+)$/i);
+  const grantsMatch = cleanNoRange.match(/^Grants\s+Skill:\s*(.+)$/i);
   if (grantsMatch) {
     const normalizedEn = `Grants Skill: ${grantsMatch[1].trim()}`;
     const zh = translateSingleLineEnToZhTw(normalizedEn, index);
@@ -704,27 +1088,27 @@ function matchEnglishStatLine(
     };
   }
 
-  const zhHit = translateSingleLineEnToZhTw(clean, index);
+  const zhHit = translateSingleLineEnToZhTw(cleanNoRange, index);
   const looksLikeMod =
     zhHit.translated ||
-    /\d/.test(clean) ||
-    Boolean(tag) ||
-    EN_MOD_PREFIX_RE.test(clean);
+    /\d/.test(cleanNoRange) ||
+    Boolean(effectiveTag) ||
+    EN_MOD_PREFIX_RE.test(cleanNoRange);
   if (!looksLikeMod) {
     return null;
   }
 
   const values: number[] = [];
-  clean.replace(/([+-]?\d+(?:\.\d+)?)/g, (m) => {
+  cleanNoRange.replace(/([+-]?\d+(?:\.\d+)?)/g, (m) => {
     values.push(Number(m));
     return '#';
   });
 
   return {
-    rawZhTw: zhHit.translated ? zhHit.text : clean,
-    englishText: applyPobTagPrefix(clean, tag),
-    statRef: clean,
-    tag,
+    rawZhTw: zhHit.translated ? zhHit.text : cleanNoRange,
+    englishText: applyPobTagPrefix(cleanNoRange, effectiveTag),
+    statRef: cleanNoRange,
+    tag: effectiveTag,
     values
   };
 }
@@ -753,9 +1137,32 @@ function shouldSkipDisplayPropertyLine(
     cs.ENERGY_SHIELD,
     cs.BLOCK_CHANCE,
     cs.CHARM_SLOTS,
-    cs.BASE_SPIRIT
+    cs.BASE_SPIRIT,
+    cs.RELOAD_SPEED,
+    cs.RUNIC_WARD,
+    cs.CANNOT_USE_ITEM,
+    cs.UNMODIFIABLE,
+    cs.FRACTURED_ITEM,
+    cs.PRICE_NOTE,
+    cs.VEILED_PREFIX,
+    cs.VEILED_SUFFIX,
+    '混沌傷害:',
+    '混沌伤害:',
+    '武器範圍:',
+    '武器范围:',
+    '備註:',
+    '备注:'
   ].filter(Boolean);
   if (zhPrefixes.some((p) => cleanRaw.startsWith(p))) {
+    return true;
+  }
+
+  if (
+    cleanRaw === '未鑑定' ||
+    cleanRaw === '未鉴定' ||
+    cleanRaw === '已分化' ||
+    /^(?:\([^()]+\)|（[^（）]+）)$/.test(cleanRaw)
+  ) {
     return true;
   }
 
@@ -843,8 +1250,12 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
       baseNameZhTw = rawBase;
       const uniqueEntry = lookupItemEn(nameZhTw, index);
       const baseEntry = lookupItemEn(baseNameZhTw, index);
-      nameEn = uniqueEntry?.refName ?? nameZhTw;
-      baseNameEn = baseEntry?.refName ?? uniqueEntry?.unique?.base ?? baseNameZhTw;
+      nameEn = uniqueEntry?.refName ?? lookupNameEn(nameZhTw, index) ?? nameZhTw;
+      baseNameEn =
+        baseEntry?.refName ??
+        uniqueEntry?.unique?.base ??
+        lookupNameEn(baseNameZhTw, index) ??
+        baseNameZhTw;
     }
   } else if (rarity === 'RARE' && nameLines.length >= 2) {
     const rawTitle = nameLines[0];
@@ -859,7 +1270,7 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
       baseNameZhTw = rawBase;
       const baseEntry = lookupItemEn(baseNameZhTw, index);
       nameEn = 'Imported Rare';
-      baseNameEn = baseEntry?.refName ?? baseNameZhTw;
+      baseNameEn = baseEntry?.refName ?? lookupNameEn(baseNameZhTw, index) ?? baseNameZhTw;
     }
   } else if (nameLines.length >= 1) {
     const rawBase = nameLines[nameLines.length - 1];
@@ -872,7 +1283,7 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
       baseNameZhTw = rawBase;
       nameZhTw = baseNameZhTw;
       const baseEntry = lookupItemEn(baseNameZhTw, index);
-      baseNameEn = baseEntry?.refName ?? baseNameZhTw;
+      baseNameEn = baseEntry?.refName ?? lookupNameEn(baseNameZhTw, index) ?? baseNameZhTw;
       nameEn = baseNameEn;
     }
   }
@@ -892,6 +1303,8 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
   let qualityLine = '';
   let socketsLine = '';
   let corruptedLine = '';
+  let doubleCorruptedLine = '';
+  let sanctifiedLine = '';
   let mirroredLine = '';
 
   const runeLines: string[] = [];
@@ -900,6 +1313,7 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
   const explicitLines: string[] = [];
 
   for (let i = 1; i < sections.length; i++) {
+    let pendingAdvancedTag: ModTag | undefined = undefined;
     for (const rawLine of sections[i]) {
       const cleanRaw = rawLine.replace(/\s*\(augmented\)\s*$/i, '').trim();
       if (!cleanRaw) continue;
@@ -909,7 +1323,11 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
         itemLevelLine = `Item Level: ${ilvl}`;
         continue;
       }
-      if (cleanRaw.startsWith(cs.QUALITY) || /^品[質质]\s*:/.test(cleanRaw) || /^Quality\s*:/i.test(cleanRaw)) {
+      if (
+        cleanRaw.startsWith(cs.QUALITY) ||
+        /^品[質质](?:\s*\([^)]+\))?\s*:/.test(cleanRaw) ||
+        /^Quality(?:\s*\([^)]+\))?\s*:/i.test(cleanRaw)
+      ) {
         const q = cleanRaw.split(':').slice(1).join(':').trim();
         qualityLine = `Quality: ${q.replace(/^\+?/, '').replace(/%$/, '').trim()}`;
         continue;
@@ -934,6 +1352,24 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
         continue;
       }
       if (
+        cleanRaw === cs.DOUBLE_CORRUPTED ||
+        cleanRaw === '雙重汙染' ||
+        cleanRaw === '双重污染' ||
+        /^Twice Corrupted$/i.test(cleanRaw)
+      ) {
+        doubleCorruptedLine = 'Twice Corrupted';
+        continue;
+      }
+      if (
+        cleanRaw === cs.SANCTIFIED ||
+        cleanRaw === '聖化的' ||
+        cleanRaw === '圣化的' ||
+        /^Sanctified$/i.test(cleanRaw)
+      ) {
+        sanctifiedLine = 'Sanctified';
+        continue;
+      }
+      if (
         cleanRaw === cs.MIRRORED ||
         cleanRaw === '已複製' ||
         cleanRaw === '已复制' ||
@@ -947,14 +1383,39 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
         continue;
       }
 
+      // Ctrl+Alt+C 高级词缀标头行：提取词缀类型标签并应用于随后的词条行
+      const advHeader = parseAdvancedModHeader(cleanRaw);
+      if (advHeader.isHeader) {
+        pendingAdvancedTag = advHeader.tag;
+        continue;
+      }
+
       // 处理繁/简中 賦予技能: 等級 X <技能名>
-      const zhGrants = cleanRaw.match(/^[賦赋]予技能\s*[:：]\s*[等][級级]\s*(\d+)\s+(.+)$/);
+      const cleanGrants = stripAdvancedRollRanges(cleanRaw);
+      const zhGrants = cleanGrants.match(/^[賦赋]予技能\s*[:：]\s*[等][級级]\s*(\d+)\s+(.+)$/);
       if (zhGrants) {
         const lv = zhGrants[1];
         const skillZh = zhGrants[2].trim();
-        const gemEntry = lookupItemEn(skillZh, index);
-        const skillEn = gemEntry?.refName ?? skillZh;
-        const grantsEn = `Grants Skill: Level ${lv} ${skillEn}`;
+        const lookedUpSkillEn = lookupNameEn(skillZh, index);
+        if (lookedUpSkillEn) {
+          const grantsEn = `Grants Skill: Level ${lv} ${lookedUpSkillEn}`;
+          parsedMods.push({
+            rawZhTw: cleanRaw,
+            englishText: grantsEn,
+            statRef: grantsEn,
+            tag: 'implicit',
+            values: [Number(lv)]
+          });
+          implicitLines.push(grantsEn);
+          continue;
+        }
+        const statGrants = matchStatLine(cleanGrants, index, 'implicit');
+        if (statGrants) {
+          parsedMods.push(statGrants);
+          implicitLines.push(statGrants.englishText);
+          continue;
+        }
+        const grantsEn = `Grants Skill: Level ${lv} ${skillZh}`;
         parsedMods.push({
           rawZhTw: cleanRaw,
           englishText: grantsEn,
@@ -968,8 +1429,10 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
 
       // 优先走繁中模板词库解析；未命中且为英文市集/英文客户端词缀则直通 PoB2 并附中文译名预览
       const parsed =
-        matchStatLine(rawLine, index) ??
-        (!containsCjk(cleanRaw) ? matchEnglishStatLine(rawLine, index) : null);
+        matchStatLine(rawLine, index, pendingAdvancedTag) ??
+        (!containsCjk(cleanRaw)
+          ? matchEnglishStatLine(rawLine, index, pendingAdvancedTag)
+          : null);
       if (parsed) {
         parsedMods.push(parsed);
         if (parsed.tag === 'rune') {
@@ -1000,7 +1463,9 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
   outLines.push(`Implicits: ${allImplicits.length}`);
   outLines.push(...allImplicits);
   outLines.push(...explicitLines);
-  if (corruptedLine) outLines.push(corruptedLine);
+  if (sanctifiedLine) outLines.push(sanctifiedLine);
+  if (doubleCorruptedLine) outLines.push(doubleCorruptedLine);
+  else if (corruptedLine) outLines.push(corruptedLine);
   if (mirroredLine) outLines.push(mirroredLine);
 
   const slotInfo = resolveSlotsFromItemClass(itemClassEn);

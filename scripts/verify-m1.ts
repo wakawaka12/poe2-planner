@@ -129,6 +129,79 @@ async function main() {
   assert.equal(parsedUnique.parsedMods.length, 1);
   console.log(`  ✓ 传奇装备识别: ${parsedUnique.nameZhTw} -> ${parsedUnique.englishItemText.split('\n')[1]}`);
 
+  const sampleAdvancedWandZhTw = `物品種類: 法杖
+稀有度: 稀有
+毀滅 風喚
+單挑法杖
+--------
+品質: +20% (augmented)
+--------
+需求: 等級 65, 114 智慧
+--------
+插槽: S 
+--------
+物品等級: 80
+--------
++1全部法術技能等級 (rune)
+--------
+賦予技能: 等級 18 拋法者
+--------
+{ 前綴 "純藍的"(階層：1) — 魔力 }
++156(150-164)最大魔力
+{ 已褻瀆 前綴 "阿姆那姆的"(階層：1) — 傷害,元素,火焰,冰冷,閃電 }
+增加84(74-89)%元素傷害
+{ 已工藝 前綴 "魔咒師的"(階層：3) — 傷害,法術 }
+增加87(75-89)%法術傷害
+{ 後綴 "霧淞之"(階層：2) — 元素,冰冷,法術,寶石 }
++4全部冰冷法術技能等級
+{ 後綴 "勇氣之"(階層：3) — 生命 }
+每個被擊殺的敵人，獲得48(41-53)生命
+{ 後綴 "吞噬之"(階層：2) — 魔力 }
+每個被擊殺的敵人，獲得33(28-35)魔力`;
+
+  const parsedAdvancedWand = parseZhTwItem(sampleAdvancedWandZhTw, dictIndex);
+  assert.equal(parsedAdvancedWand.rarity, 'RARE');
+  assert.equal(parsedAdvancedWand.baseNameEn, 'Dueling Wand');
+  assert.equal(parsedAdvancedWand.parsedMods.length, 8);
+  assert.deepEqual(parsedAdvancedWand.unparsedLines, []);
+  const advText = parsedAdvancedWand.englishItemText;
+  for (const expectedLine of [
+    'Implicits: 2',
+    '{rune}+1 to Level of all Spell Skills',
+    'Grants Skill: Level 18 Spellslinger',
+    '+156 to maximum Mana',
+    '{desecrated}84% increased Elemental Damage',
+    '{crafted}87% increased Spell Damage',
+    '+4 to Level of all Cold Spell Skills',
+    'Gain 48 Life per enemy killed',
+    'Gain 33 Mana per enemy killed'
+  ]) {
+    assert.ok(
+      advText.includes(expectedLine),
+      `高级词缀法杖缺少预期英文行: ${expectedLine}\n实际输出:\n${advText}`
+    );
+  }
+  console.log('  ✓ Ctrl+Alt+C 繁中高级词缀法杖解析成功:\n' + advText.replace(/^/gm, '    '));
+
+  const sampleSimpleCnRing = `物品种类: 戒指
+稀有度: 稀有
+测试之戒
+紫晶戒指
+--------
+物品等级: 80
+--------
+{ 前缀 "强健的"(阶级：1) — 生命 }
++120(100-129)最大生命
+{ 后缀 "耐火之"(阶级：2) — 火焰,抗性 }
++35(30-35)%火焰抗性`;
+
+  const parsedCnRing = parseZhTwItem(sampleSimpleCnRing, dictIndex);
+  assert.equal(parsedCnRing.rarity, 'RARE');
+  assert.equal(parsedCnRing.baseNameEn, 'Amethyst Ring');
+  assert.equal(parsedCnRing.parsedMods.length, 2);
+  assert.deepEqual(parsedCnRing.unparsedLines, []);
+  console.log('  ✓ 简中高级词缀戒指兜底解析成功');
+
   // ------------------------------------------------------------------
   // 3. PoB2 Headless 实时 DPS / EHP 计算与穿戴繁中装备对比测试
   // ------------------------------------------------------------------
@@ -192,6 +265,44 @@ async function main() {
       baseCalc.offence.totalDps,
       '换装后 TotalDPS 应发生真实变化'
     );
+
+    // 换上 Ctrl+Alt+C 高级词缀单挑法杖 (Weapon 1)，验证技能赋能与 DPS 真实变化（Blood Mage 基准构筑 Mana=0）
+    const advWandCalc = await pool.mutateAndEvaluate(evalXml, {
+      equipItem: {
+        slotName: 'Weapon 1',
+        rawText: parsedAdvancedWand.englishItemText
+      }
+    });
+    assert.equal(advWandCalc.ok, true, `穿戴高级词缀法杖重算失败: ${advWandCalc.error}`);
+    console.log(
+      `  ✓ 换上 Ctrl+Alt+C 繁中单挑法杖 (Weapon 1) 后重算 (耗时 ${advWandCalc.durationMs}ms):`
+    );
+    console.log(
+      `    TotalDPS: ${baseCalc.offence.totalDps.toFixed(1)} -> ${advWandCalc.offence.totalDps.toFixed(1)}, CombinedDPS: ${baseCalc.offence.combinedDps.toFixed(1)} -> ${advWandCalc.offence.combinedDps.toFixed(1)}`
+    );
+    assert.notEqual(
+      advWandCalc.offence.totalDps,
+      baseCalc.offence.totalDps,
+      '换装高级词缀法杖后 TotalDPS 应发生真实变化'
+    );
+    assert.notEqual(
+      advWandCalc.offence.totalDps,
+      wandEquippedCalc.offence.totalDps,
+      '换装高级词缀法杖后的 TotalDPS 应区别于上一把测试法杖'
+    );
+    const equippedWeapon1 = advWandCalc.state?.items.find((i) => i.slotName === 'Weapon 1');
+    assert.equal(equippedWeapon1?.baseName, 'Dueling Wand', 'Weapon 1 应成功穿戴 Dueling Wand');
+    for (const expectedRawLine of [
+      'Grants Skill: Level 18 Spellslinger',
+      '{desecrated}84% increased Elemental Damage',
+      '{crafted}87% increased Spell Damage',
+      'Level of all Cold Spell Skills'
+    ]) {
+      assert.ok(
+        equippedWeapon1?.raw.includes(expectedRawLine),
+        `PoB2 Weapon 1 raw 缺失词缀: ${expectedRawLine}\n实际 raw:\n${equippedWeapon1?.raw}`
+      );
+    }
   } finally {
     await pool.close();
   }

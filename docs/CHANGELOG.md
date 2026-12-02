@@ -5,7 +5,13 @@
 
 ---
 
-## 一、版本演进时间线（v0.1 → v0.4.1）
+## 一、版本演进时间线（v0.1 → v0.4.2）
+
+### v0.4.2 · 游戏内 Ctrl+Alt+C 高级词缀装备粘贴解析修复（2026-12-02）
+- **支持繁简中 `Ctrl+Alt+C` 高级说明格式与区间数值粘贴**
+  - [packages/i18n-bridge/src/index.ts](file:///D:/projects/poe2-planner/packages/i18n-bridge/src/index.ts)：在 `parseZhTwItem` 中新增高级词缀头解析（识别 `{ 前綴 / 後綴 / 已褻瀆 / 已工藝 ... }` 繁简中与英文标头并继承 `desecrated`/`crafted`/`fractured`/`implicit`/`rune` 标签）；在词条匹配前自动剥离行内 `(min-max)` 区间范围标注（如 `+156(150-164)`、`84(74-89)%`）。
+  - 补充 `.csd` 繁中词条反向索引与 `lookupNameEn` 兜底，覆盖无空格直连词条（如 `+1全部法術技能等級 (rune)`、`+4全部冰冷法術技能等級`、`賦予技能: 等級 18 拋法者`、`單挑法杖`）。
+  - [scripts/verify-m1.ts](file:///D:/projects/poe2-planner/scripts/verify-m1.ts)：补充 `Ctrl+Alt+C` 繁中单挑法杖与简中高级词缀戒指端到端解析及 PoB2 重算用例。
 
 ### v0.4.1 · 半径珠宝隔空导入、辅助宝石阶级与技能联动修复（2026-12-01）
 - **修复 `.build` 反向导入与画布无法隔空点亮半径珠宝节点**
