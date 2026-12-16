@@ -21,6 +21,7 @@ export interface PobWorkerOptions {
   bridgeScript?: string;
   startupTimeoutMs?: number;
   requestTimeoutMs?: number;
+  batchTimeoutMs?: number;
 }
 
 export interface InjectItemInput {
@@ -59,6 +60,7 @@ export class PobWorkerPool {
   private readonly bridgeScript: string;
   private readonly startupTimeoutMs: number;
   private readonly requestTimeoutMs: number;
+  private readonly batchTimeoutMs: number;
 
   private proc: ChildProcessWithoutNullStreams | null = null;
   private readyPromise: Promise<void> | null = null;
@@ -83,11 +85,18 @@ export class PobWorkerPool {
       join(REPO_ROOT, 'vendor', 'PathOfBuilding-PoE2', 'runtime');
     this.bridgeScript =
       options.bridgeScript ?? join(WORKER_PKG_DIR, 'lua', 'HeadlessBridge.lua');
-    this.startupTimeoutMs = options.startupTimeoutMs ?? 15000;
+    const envStartupTimeout = Number(process.env.POB_STARTUP_TIMEOUT_MS);
+    this.startupTimeoutMs =
+      options.startupTimeoutMs ??
+      (Number.isFinite(envStartupTimeout) && envStartupTimeout > 0 ? envStartupTimeout : 20000);
     const envTimeout = Number(process.env.POB_REQUEST_TIMEOUT_MS);
     this.requestTimeoutMs =
       options.requestTimeoutMs ??
       (Number.isFinite(envTimeout) && envTimeout > 0 ? envTimeout : 15000);
+    const envBatchTimeout = Number(process.env.POB_BATCH_TIMEOUT_MS);
+    this.batchTimeoutMs =
+      options.batchTimeoutMs ??
+      (Number.isFinite(envBatchTimeout) && envBatchTimeout > 0 ? envBatchTimeout : 30000);
   }
 
   async start(): Promise<void> {
@@ -347,25 +356,10 @@ export class PobWorkerPool {
     return this.toCalcResult(msg, durationMs);
   }
 
-  async importCharacterJson(
-    character: Record<string, unknown>,
-    baseXml?: string
-  ): Promise<CalcResult> {
-    const { msg, durationMs } = await this.sendRequest(
-      {
-        action: 'import_character_json',
-        character,
-        baseXml
-      },
-      20000
-    );
-    return this.toCalcResult(msg, durationMs);
-  }
-
   async computeNodePower(xml: string, maxDist = 3): Promise<NodePowerResult> {
     const { msg, durationMs } = await this.sendRequest(
       { action: 'node_power', xml, maxDist },
-      20000
+      this.batchTimeoutMs
     );
     if (msg.ok !== true) {
       return {
@@ -393,7 +387,7 @@ export class PobWorkerPool {
   async analyzeDamage(xml: string): Promise<DamageAnalysisResult> {
     const { msg, durationMs } = await this.sendRequest(
       { action: 'damage_analysis', xml },
-      10000
+      this.batchTimeoutMs
     );
     if (msg.ok !== true) {
       return {

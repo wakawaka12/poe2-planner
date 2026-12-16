@@ -1,9 +1,11 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import {
   BarChart3,
+  BookmarkPlus,
   ChevronLeft,
   ChevronRight,
   GitBranch,
+  Share2,
   Shield,
   Sparkles,
   Upload,
@@ -16,14 +18,15 @@ import type {
   CalcResult,
   GemMetaItem,
   ItemBaseMeta,
-  PoeAccountStatus,
   RuneMetaItem,
+  ShareBuildMeta,
   TreeMetaResponse,
   TreeNodeView,
   UniqueItemTemplate,
   UniqueJewelTemplate
 } from '@poe2-planner/shared';
 import {
+  createShareLinkApi,
   deleteBuildHistoryApi,
   exportBuildApi,
   fetchBlankBuild,
@@ -31,9 +34,9 @@ import {
   fetchGemsMeta,
   fetchItemBasesMeta,
   fetchJewelsMeta,
-  fetchPoeAccountStatus,
   fetchRunesMeta,
   fetchSampleBuild,
+  fetchSharedBuildApi,
   fetchTreeMeta,
   fetchUniquesMeta,
   importBuild,
@@ -49,9 +52,6 @@ import { TopBar } from './components/TopBar';
 import type { TermScriptMode } from './utils/search';
 import { pruneDisconnectedNodes } from './utils/treeGraph';
 
-const AccountBindModal = lazy(() =>
-  import('./components/AccountBindModal').then((m) => ({ default: m.AccountBindModal }))
-);
 const BuildHistoryDrawer = lazy(() =>
   import('./components/BuildHistoryDrawer').then((m) => ({ default: m.BuildHistoryDrawer }))
 );
@@ -149,13 +149,13 @@ export function App() {
     }
   };
 
-  // 导入弹窗、官方账号绑定弹窗与历史构筑抽屉
+  // 导入弹窗、短链分享预览与历史构筑抽屉
   const [importOpen, setImportOpen] = useState(false);
   const [importInput, setImportInput] = useState('');
   const [importFileName, setImportFileName] = useState('');
   const importFileInputRef = useRef<HTMLInputElement | null>(null);
-  const [accountOpen, setAccountOpen] = useState(false);
-  const [accountStatus, setAccountStatus] = useState<PoeAccountStatus | null>(null);
+  const [sharedPreview, setSharedPreview] = useState<ShareBuildMeta | null>(null);
+  const [sharing, setSharing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState<BuildHistorySummary[]>([]);
   const [activeHistoryId, setActiveHistoryId] = useState<string | null>(null);
@@ -214,7 +214,7 @@ export function App() {
     }, 4500);
   };
 
-  const applyCalcResult = (next: CalcResult, keepPrev = true) => {
+  const applyCalcResult = (next: CalcResult, keepPrev = true, persist = true) => {
     if (!next.ok) {
       showNotice('err', next.error || 'PoB2 计算返回错误');
       return;
@@ -238,7 +238,9 @@ export function App() {
     if (next.xml) {
       setXml(next.xml);
     }
-    persistBuildSnapshot(next);
+    if (persist) {
+      persistBuildSnapshot(next);
+    }
   };
 
   useEffect(() => {
@@ -261,12 +263,14 @@ export function App() {
 
     (async () => {
       try {
-        const needsBuildFetch = !snap.xml || !snap.calc;
-        const [tree, gems, poeStatus, histList, fetchedBuild] = await Promise.all([
+        const shareMatch = window.location.pathname.match(/^\/s\/([A-Za-z0-9]{6,12})\/?$/);
+        const shareCode = shareMatch?.[1] || null;
+        const needsBuildFetch = !shareCode && (!snap.xml || !snap.calc);
+        const [tree, gems, histList, sharedRes, fetchedBuild] = await Promise.all([
           fetchTreeMeta(),
           fetchGemsMeta(),
-          fetchPoeAccountStatus().catch(() => null),
           fetchBuildHistoryApi().catch(() => [] as BuildHistorySummary[]),
+          shareCode ? fetchSharedBuildApi(shareCode).catch((e) => ({ ok: false as const, error: (e as Error).message })) : Promise.resolve(null),
           needsBuildFetch
             ? snap.xml
               ? importBuild(snap.xml).catch(() => null)
@@ -276,26 +280,23 @@ export function App() {
         if (!active) return;
         setTreeMeta(tree);
         setGemsMeta(gems.gems);
-        if (poeStatus) setAccountStatus(poeStatus);
         setHistoryItems(histList);
 
-        const params = new URLSearchParams(window.location.search);
-        const poeAuth = params.get('poe_auth');
-        if (poeAuth) {
-          const reason = params.get('reason');
-          window.history.replaceState({}, '', window.location.pathname);
-          if (poeAuth === 'ok') {
-            setAccountOpen(true);
-            showNotice(
-              'ok',
-              poeStatus?.profile?.name
-                ? `已成功绑定 PoE2 官方账号：${poeStatus.profile.name}`
-                : '已完成 PoE2 官方账号授权绑定'
-            );
-          } else if (poeAuth === 'error') {
-            setAccountOpen(true);
-            showNotice('err', `官方账号绑定失败：${reason || '请重试'}`);
+        if (shareCode) {
+          if (sharedRes && 'calc' in sharedRes && sharedRes.ok && sharedRes.calc.ok) {
+            setSharedPreview(sharedRes.meta);
+            applyCalcResult(sharedRes.calc, false, false);
+          } else {
+            window.history.replaceState({}, '', '/');
+            showNotice('err', (sharedRes && 'error' in sharedRes ? sharedRes.error : null) || '分享短链不存在或已失效');
+            const fallback = snap.xml
+              ? await importBuild(snap.xml).catch(() => fetchSampleBuild())
+              : await fetchSampleBuild();
+            if (active && fallback.ok) {
+              applyCalcResult(fallback, false, true);
+            }
           }
+          return;
         }
 
         if (fetchedBuild) {
@@ -392,13 +393,92 @@ export function App() {
     }
   };
 
+  const defaultShareTitle = calc?.state
+    ? `${calc.state.classNameZhTw || calc.state.className}${
+        calc.state.ascendClassName && calc.state.ascendClassName !== 'None'
+          ? ` · ${calc.state.ascendClassNameZhTw || calc.state.ascendClassName}`
+          : ''
+      }${
+        calc.buildInfo.mainSkillNameZhTw || calc.buildInfo.mainSkillName
+          ? ` · ${calc.buildInfo.mainSkillNameZhTw || calc.buildInfo.mainSkillName}`
+          : ''
+      }`
+    : 'PoE2 构筑分享';
+
+  const handleShareBuild = async () => {
+    if (!xml || !calc?.ok) return;
+    setSharing(true);
+    try {
+      const res = await createShareLinkApi({
+        xml,
+        title: defaultShareTitle,
+        calc
+      });
+      const fullUrl = `${window.location.origin}${res.path}`;
+      try {
+        await navigator.clipboard.writeText(fullUrl);
+        showNotice('ok', `已生成并复制短链：${fullUrl}`);
+      } catch {
+        setShareCodeModal(fullUrl);
+        showNotice('ok', `短链已生成：${fullUrl}`);
+      }
+    } catch (err) {
+      showNotice('err', (err as Error).message);
+    } finally {
+      setSharing(false);
+    }
+  };
+
+  const handleCloneSharedBuild = async () => {
+    if (!xml || !calc?.ok || !sharedPreview) return;
+    setLoading(true);
+    try {
+      const saved = await saveBuildHistoryApi({
+        title: sharedPreview.title,
+        sourceFormat: 'share',
+        xml,
+        calc
+      });
+      persistBuildSnapshot(calc);
+      setActiveHistoryId(saved.id);
+      const list = await fetchBuildHistoryApi();
+      setHistoryItems(list);
+      setSharedPreview(null);
+      window.history.replaceState({}, '', '/');
+      showNotice('ok', `已将分享构筑「${saved.title}」克隆到我的历史空间`);
+    } catch (err) {
+      showNotice('err', (err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleExitSharedPreview = async () => {
+    setSharedPreview(null);
+    window.history.replaceState({}, '', '/');
+    setLoading(true);
+    try {
+      const snap = readCachedBuildSnapshot();
+      const next = snap.xml
+        ? await importBuild(snap.xml).catch(() => fetchSampleBuild())
+        : await fetchSampleBuild();
+      if (next.ok) {
+        applyCalcResult(next, false, true);
+      }
+    } catch (err) {
+      showNotice('err', (err as Error).message);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const handleMutate = async (mutations: BuildMutations) => {
     if (!xml) return;
     setLoading(true);
     try {
       const next = await mutateBuild(xml, mutations);
-      applyCalcResult(next, true);
-      if (next.ok && activeHistoryId && (next.xml || xml)) {
+      applyCalcResult(next, true, !sharedPreview);
+      if (next.ok && !sharedPreview && activeHistoryId && (next.xml || xml)) {
         void saveBuildHistoryApi({
           id: activeHistoryId,
           xml: next.xml || xml,
@@ -603,7 +683,7 @@ export function App() {
         historyCount={historyItems.length}
         leftCollapsed={leftCollapsed}
         rightCollapsed={rightCollapsed}
-        accountStatus={accountStatus}
+        sharing={sharing}
         onChangeMainView={(v) => {
           setMainView(v);
           setMobileTab(v === 'tree' ? 'tree' : 'equipment');
@@ -614,12 +694,43 @@ export function App() {
         onLoadBlank={() => void handleLoadBlank()}
         onOpenHistory={() => setHistoryOpen(true)}
         onOpenImport={() => setImportOpen(true)}
-        onOpenAccount={() => setAccountOpen(true)}
+        onShareBuild={() => void handleShareBuild()}
         onToggleLeftPanel={() => setLeftCollapsedPersist((v) => !v)}
         onToggleRightPanel={() => setRightCollapsedPersist((v) => !v)}
         onToggleFocusMode={handleToggleFocusMode}
         onExport={(fmt) => void handleExport(fmt)}
       />
+
+      {sharedPreview && (
+        <div className="px-3 sm:px-4 py-1.5 text-xs bg-[#111D29] border-b border-[#38BDF8]/50 text-[#BAE6FD] flex items-center justify-between gap-2 flex-wrap shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <Share2 className="w-3.5 h-3.5 text-[#38BDF8] shrink-0" />
+            <span className="truncate">
+              正在预览分享构筑：<strong className="text-[#E6E8E3]">{sharedPreview.title}</strong>（/s/
+              {sharedPreview.code} · 浏览 {sharedPreview.views} 次）
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleCloneSharedBuild()}
+              className="px-2 py-0.5 text-[11px] font-medium bg-[#38BDF8] text-[#0B0C0A] hover:opacity-90 cursor-pointer flex items-center gap-1"
+            >
+              <BookmarkPlus className="w-3 h-3" />
+              克隆到我的空间
+            </button>
+            <button
+              type="button"
+              disabled={loading}
+              onClick={() => void handleExitSharedPreview()}
+              className="px-2 py-0.5 text-[11px] bg-[#171A15] border border-[#363C31] text-[#E6E8E3] hover:border-[#8E9587] cursor-pointer"
+            >
+              退出预览
+            </button>
+          </div>
+        </div>
+      )}
 
       {notice && (
         <div
@@ -966,31 +1077,6 @@ export function App() {
           </div>
         </div>
       )}
-      {accountOpen && (
-        <Suspense fallback={null}>
-          <AccountBindModal
-            status={accountStatus}
-            termMode={termMode}
-            onClose={() => setAccountOpen(false)}
-            onStatusChange={setAccountStatus}
-            onNotify={showNotice}
-            onImportedBuild={(next) => {
-              applyCalcResult(next, false);
-              const nodeCount = next.state?.tree.nodes.length ?? 0;
-              const skillCount = next.state?.skills.length ?? 0;
-              const itemCount = next.state?.items.filter((i) => i.id > 0).length ?? 0;
-              const label =
-                next.importMeta?.buildName || next.buildInfo.className || '官方角色';
-              showNotice(
-                'ok',
-                `已从官方角色同步「${label}」（天赋 ${nodeCount} 点 · 技能 ${skillCount} 组 · 装备 ${itemCount} 件）`
-              );
-              void recordHistoryEntry(next, 'poe_account', label);
-            }}
-          />
-        </Suspense>
-      )}
-
       {historyOpen && (
         <Suspense fallback={null}>
           <BuildHistoryDrawer

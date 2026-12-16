@@ -40,8 +40,8 @@ import type {
 import { BuildHistoryService } from './buildHistoryService.js';
 import { loadItemModPool } from './itemModPoolLoader.js';
 import { loadUniqueJewels } from './jewelLoader.js';
-import { PoeAccountService } from './poeAccountService.js';
 import { loadRunesMeta } from './runeLoader.js';
+import { ShareService } from './shareService.js';
 import { loadTreeMeta } from './treeLoader.js';
 import { loadUniqueItems } from './uniqueItemLoader.js';
 
@@ -349,9 +349,8 @@ async function main() {
     allowedHeaders: ['Content-Type', 'X-Client-Id']
   });
 
-  const poeAccount = new PoeAccountService(REPO_ROOT);
-  await poeAccount.reloadEnvConfig();
   const buildHistory = new BuildHistoryService(REPO_ROOT);
+  const shareService = new ShareService(REPO_ROOT);
 
   console.log('[server] 加载国际服繁中词典...');
   const dictIndex = await loadDictionaries(DICT_DIR);
@@ -596,7 +595,10 @@ async function main() {
     serveAtlasFile('tree-icons-disabled.png', 'image/png', req, reply)
   );
 
-  // 官方 CDN 图标本地磁盘缓存代理（存放在 D: 盘 data/cache/icons，严格白名单防 SSRF）
+  // 官方 CDN 图标本地磁盘缓存代理（存放在 D: 盘 data/cache/icons，严格白名单防 SSRF + singleflight + 短超时负缓存）
+  const iconInFlight = new Map<string, Promise<{ buf: Buffer; contentType: string }>>();
+  const iconFailedUntil = new Map<string, number>();
+
   app.get<{ Querystring: { u?: string } }>('/api/assets/icon', async (req, reply) => {
     const rawUrl = req.query?.u;
     if (!rawUrl) {
@@ -624,22 +626,42 @@ async function main() {
       // cache miss -> fetch from GGG CDN
     }
 
-    try {
-      const upstream = await fetch(parsed.toString(), {
-        headers: { 'User-Agent': 'poe2-planner/0.3' }
+    const failedUntil = iconFailedUntil.get(hash) ?? 0;
+    if (failedUntil > Date.now()) {
+      return reply.status(502).send({ ok: false, error: 'Icon upstream temporarily unavailable' });
+    }
+
+    let task = iconInFlight.get(hash);
+    if (!task) {
+      task = (async () => {
+        const upstream = await fetch(parsed.toString(), {
+          headers: { 'User-Agent': 'poe2-planner/0.5' },
+          signal: AbortSignal.timeout(4500)
+        });
+        if (!upstream.ok) {
+          throw new Error(`Upstream HTTP ${upstream.status}`);
+        }
+        const arrBuf = await upstream.arrayBuffer();
+        const buf = Buffer.from(arrBuf);
+        const contentType = upstream.headers.get('content-type') || 'image/png';
+        await mkdir(ICON_CACHE_DIR, { recursive: true });
+        await writeFile(cachePath, buf);
+        return { buf, contentType };
+      })();
+      iconInFlight.set(hash, task);
+      task.finally(() => {
+        iconInFlight.delete(hash);
       });
-      if (!upstream.ok) {
-        return reply.status(502).send({ ok: false, error: `Upstream HTTP ${upstream.status}` });
-      }
-      const arrBuf = await upstream.arrayBuffer();
-      const buf = Buffer.from(arrBuf);
-      await mkdir(ICON_CACHE_DIR, { recursive: true });
-      await writeFile(cachePath, buf);
+    }
+
+    try {
+      const { buf, contentType } = await task;
       return reply
-        .header('Content-Type', upstream.headers.get('content-type') || 'image/png')
+        .header('Content-Type', contentType)
         .header('Cache-Control', 'public, max-age=31536000, immutable')
         .send(buf);
     } catch (err) {
+      iconFailedUntil.set(hash, Date.now() + 60_000);
       return reply.status(502).send({ ok: false, error: (err as Error).message });
     }
   });
@@ -880,149 +902,81 @@ async function main() {
     };
   });
 
-  const resolveFrontendBase = (reqHeaders: Record<string, unknown>): string => {
-    const cfg = poeAccount.getConfig();
-    if (cfg.frontendOrigin) return cfg.frontendOrigin.replace(/\/$/, '');
-    const proto =
-      (typeof reqHeaders['x-forwarded-proto'] === 'string' && reqHeaders['x-forwarded-proto']) ||
-      'http';
-    const host =
-      (typeof reqHeaders['x-forwarded-host'] === 'string' && reqHeaders['x-forwarded-host']) ||
-      (typeof reqHeaders.host === 'string' && reqHeaders.host) ||
-      '127.0.0.1:5173';
-    return `${proto}://${host}`;
+  const shareCalcCache = new Map<string, CalcResult>();
+  const setShareCalcCache = (code: string, result: CalcResult) => {
+    if (shareCalcCache.has(code)) shareCalcCache.delete(code);
+    shareCalcCache.set(code, result);
+    if (shareCalcCache.size > 50) {
+      const oldest = shareCalcCache.keys().next().value;
+      if (oldest) shareCalcCache.delete(oldest);
+    }
   };
 
-  app.get<{ Querystring: { reload?: string } }>('/api/auth/poe/status', async (req, reply) => {
-    const scopeId = resolveUserScopeId(req, reply);
-    const reload = req.query?.reload === '1' || req.query?.reload === 'true';
-    const status = await poeAccount.getStatus(scopeId, reload);
-    return { ok: true, status };
-  });
-
-  app.get<{ Querystring: { redirect?: string } }>('/api/auth/poe/login', async (req, reply) => {
-    const scopeId = resolveUserScopeId(req, reply);
+  app.post<{
+    Body: { xml?: string; title?: string; calc?: CalcResult };
+  }>('/api/shares', async (req, reply) => {
+    const xml = req.body?.xml?.trim();
+    if (!xml) {
+      return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
+    }
+    if (xml.length > 512_000) {
+      return reply.status(400).send({ ok: false, error: '构筑内容过大，超过 512KB 上限' });
+    }
     try {
-      await poeAccount.reloadEnvConfig();
-      const { authorizeUrl } = poeAccount.createAuthorizeUrl(scopeId);
-      if (req.query?.redirect === '1' || req.query?.redirect === 'true') {
-        return reply.redirect(authorizeUrl);
+      let calc = req.body?.calc;
+      if (!calc || !calc.ok) {
+        const rawCalc = await pobPool.inspectXml(xml);
+        calc = enrichCalcResult(rawCalc, dictIndex);
       }
-      return { ok: true, authorizeUrl };
-    } catch (err) {
-      return reply.status(400).send({ ok: false, error: (err as Error).message });
-    }
-  });
-
-  app.get<{
-    Querystring: {
-      code?: string;
-      state?: string;
-      error?: string;
-      error_description?: string;
-    };
-  }>('/api/auth/poe/callback', async (req, reply) => {
-    reply.header('Cache-Control', 'no-store, private');
-    const frontendBase = resolveFrontendBase(req.headers);
-    if (req.query?.error) {
-      const reason = req.query.error_description || req.query.error || '授权已取消';
-      return reply.redirect(`${frontendBase}/?poe_auth=error&reason=${encodeURIComponent(reason)}`);
-    }
-    try {
-      const result = await poeAccount.handleCallback(req.query?.code || '', req.query?.state || '');
-      appendScopeCookie(reply, result.scopeId);
-      return reply.redirect(`${frontendBase}/?poe_auth=ok`);
-    } catch (err) {
-      return reply.redirect(
-        `${frontendBase}/?poe_auth=error&reason=${encodeURIComponent((err as Error).message)}`
-      );
-    }
-  });
-
-  app.post('/api/auth/poe/unbind', async (req, reply) => {
-    const scopeId = resolveUserScopeId(req, reply);
-    const status = await poeAccount.unbind(scopeId);
-    return { ok: true, status };
-  });
-
-  app.get('/api/account/characters', async (req, reply) => {
-    const scopeId = resolveUserScopeId(req, reply);
-    try {
-      const rawChars = await poeAccount.fetchCharacters(scopeId, 'poe2');
-      const characters = rawChars.map((ch) => {
-        const zh =
-          ASCENDANCY_ZH_TW[ch.className] ??
-          CLASS_ZH_TW[ch.className] ??
-          translateNameEnToZhTw(ch.className, dictIndex);
-        return {
-          ...ch,
-          classNameZhTw: zh || ch.className
-        };
+      if (!calc.ok) {
+        return reply.status(400).send({ ok: false, error: calc.error || '构筑计算校验失败' });
+      }
+      const meta = await shareService.create({
+        title: req.body?.title,
+        xml,
+        calc
       });
-      return { ok: true, characters };
+      setShareCalcCache(meta.code, calc);
+      return {
+        ok: true,
+        code: meta.code,
+        path: `/s/${meta.code}`,
+        meta
+      };
     } catch (err) {
-      return reply.status(400).send({ ok: false, error: (err as Error).message });
+      return reply.status(500).send({ ok: false, error: (err as Error).message });
     }
   });
 
-  const runCharacterJsonImport = async (charObj: Record<string, unknown>) => {
-    const calc = await pobPool.importCharacterJson(charObj, BLANK_BUILD_XML);
-    const enriched = enrichCalcResult(calc, dictIndex);
-    const charName = typeof charObj.name === 'string' && charObj.name.trim() ? charObj.name.trim() : undefined;
-    const charLeague =
-      typeof charObj.league === 'string' && charObj.league.trim() ? charObj.league.trim() : undefined;
-    enriched.importMeta = {
-      sourceFormat: 'poe_account',
-      buildName: charName
-        ? charLeague
-          ? `${charName} (${charLeague})`
-          : charName
-        : `${enriched.buildInfo.className} - ${enriched.buildInfo.ascendancyName}`,
-      characterName: charName,
-      league: charLeague,
-      warnings: []
+  app.get<{ Params: { code: string } }>('/api/shares/:code', async (req, reply) => {
+    const rec = await shareService.getAndIncrementViews(req.params.code);
+    if (!rec) {
+      return reply.status(404).send({ ok: false, error: '分享短链不存在或已失效' });
+    }
+    let calc = shareCalcCache.get(rec.meta.code);
+    if (!calc) {
+      const rawCalc = await pobPool.inspectXml(rec.xml);
+      calc = enrichCalcResult(rawCalc, dictIndex);
+      if (!calc.ok) {
+        return reply.status(400).send({ ok: false, error: calc.error || '分享构筑解析失败' });
+      }
+      setShareCalcCache(rec.meta.code, calc);
+    }
+    const enriched: CalcResult = {
+      ...calc,
+      xml: calc.xml || rec.xml,
+      importMeta: {
+        sourceFormat: 'share',
+        buildName: rec.meta.title,
+        warnings: []
+      }
     };
-    return enriched;
-  };
-
-  app.post<{ Params: { name: string } }>('/api/account/characters/:name/import', async (req, reply) => {
-    const scopeId = resolveUserScopeId(req, reply);
-    try {
-      const charData = await poeAccount.fetchCharacterDetail(scopeId, req.params.name, 'poe2');
-      return await runCharacterJsonImport(charData);
-    } catch (err) {
-      return reply.status(400).send({ ok: false, error: (err as Error).message });
-    }
+    return {
+      ok: true,
+      meta: rec.meta,
+      calc: enriched
+    };
   });
-
-  app.post<{ Body: { characterJson?: string | Record<string, unknown> } }>(
-    '/api/account/import-character-json',
-    async (req, reply) => {
-      const raw = req.body?.characterJson;
-      if (!raw) {
-        return reply
-          .status(400)
-          .send({ ok: false, error: '请提供 GGG 官方角色 API 返回的 JSON 数据' });
-      }
-      try {
-        let parsed: unknown = raw;
-        if (typeof raw === 'string') {
-          parsed = JSON.parse(raw.trim());
-        }
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
-          return reply.status(400).send({ ok: false, error: '角色 JSON 格式不正确，应为 JSON 对象' });
-        }
-        const obj = parsed as Record<string, unknown>;
-        const charObj =
-          typeof obj.character === 'object' && obj.character !== null && !Array.isArray(obj.character)
-            ? (obj.character as Record<string, unknown>)
-            : obj;
-        return await runCharacterJsonImport(charObj);
-      } catch (err) {
-        return reply.status(400).send({ ok: false, error: (err as Error).message });
-      }
-    }
-  );
 
   app.get('/api/history', async (req, reply) => {
     const scopeId = resolveUserScopeId(req, reply);
@@ -1110,12 +1064,12 @@ async function main() {
       xml: rec.xml,
       calc: enriched
     });
-    const mappedSource: 'build' | 'xml' | 'pob_code' | 'url' | 'poe_account' =
+    const mappedSource: 'build' | 'xml' | 'pob_code' | 'url' | 'share' =
       rec.summary.sourceFormat === 'build' ||
       rec.summary.sourceFormat === 'xml' ||
       rec.summary.sourceFormat === 'pob_code' ||
       rec.summary.sourceFormat === 'url' ||
-      rec.summary.sourceFormat === 'poe_account'
+      rec.summary.sourceFormat === 'share'
         ? rec.summary.sourceFormat
         : 'xml';
     enriched.importMeta = {

@@ -790,6 +790,157 @@ export function StatsPanel({
             </section>
           )}
 
+        {(() => {
+          const items: Array<{ level: 'error' | 'warn'; title: string; detail: string }> = [];
+          const fireCap = defence.fireResMax && defence.fireResMax > 0 ? defence.fireResMax : 75;
+          const coldCap = defence.coldResMax && defence.coldResMax > 0 ? defence.coldResMax : 75;
+          const lightCap =
+            defence.lightningResMax && defence.lightningResMax > 0
+              ? defence.lightningResMax
+              : 75;
+          if (defence.fireRes < fireCap) {
+            items.push({
+              level: 'error',
+              title: '火焰抗性未满',
+              detail: `当前 ${Math.round(defence.fireRes)}% / 上限 ${Math.round(fireCap)}%（缺 ${Math.round(fireCap - defence.fireRes)}%）`
+            });
+          }
+          if (defence.coldRes < coldCap) {
+            items.push({
+              level: 'error',
+              title: '冰冷抗性未满',
+              detail: `当前 ${Math.round(defence.coldRes)}% / 上限 ${Math.round(coldCap)}%（缺 ${Math.round(coldCap - defence.coldRes)}%）`
+            });
+          }
+          if (defence.lightningRes < lightCap) {
+            items.push({
+              level: 'error',
+              title: '闪电抗性未满',
+              detail: `当前 ${Math.round(defence.lightningRes)}% / 上限 ${Math.round(lightCap)}%（缺 ${Math.round(lightCap - defence.lightningRes)}%）`
+            });
+          }
+          if (defence.chaosMaxHit !== -1 && defence.chaosRes < 0) {
+            items.push({
+              level: 'warn',
+              title: '混沌抗性为负',
+              detail: `当前 ${Math.round(defence.chaosRes)}%，高阶异界容易猝死`
+            });
+          }
+          if ((defence.reqStr ?? 0) > (defence.str ?? 0)) {
+            items.push({
+              level: 'error',
+              title: '力量属性缺口',
+              detail: `当前 ${Math.round(defence.str ?? 0)} / 需求 ${Math.round(defence.reqStr ?? 0)}（缺 ${Math.round((defence.reqStr ?? 0) - (defence.str ?? 0))}）`
+            });
+          }
+          if ((defence.reqDex ?? 0) > (defence.dex ?? 0)) {
+            items.push({
+              level: 'error',
+              title: '敏捷属性缺口',
+              detail: `当前 ${Math.round(defence.dex ?? 0)} / 需求 ${Math.round(defence.reqDex ?? 0)}（缺 ${Math.round((defence.reqDex ?? 0) - (defence.dex ?? 0))}）`
+            });
+          }
+          if ((defence.reqInt ?? 0) > (defence.int ?? 0)) {
+            items.push({
+              level: 'error',
+              title: '智慧属性缺口',
+              detail: `当前 ${Math.round(defence.int ?? 0)} / 需求 ${Math.round(defence.reqInt ?? 0)}（缺 ${Math.round((defence.reqInt ?? 0) - (defence.int ?? 0))}）`
+            });
+          }
+          if (defence.spiritReserved > defence.spiritTotal) {
+            items.push({
+              level: 'error',
+              title: '精魂保留超限',
+              detail: `已保留 ${Math.round(defence.spiritReserved)} / 总量 ${Math.round(defence.spiritTotal)}`
+            });
+          }
+          const skillManaPerSec =
+            (activeSkill?.manaPerSecondCost ?? 0) > 0
+              ? activeSkill!.manaPerSecondCost
+              : (offence.manaPerSecondCost ?? 0);
+          const skillManaOnce =
+            (activeSkill?.manaCost ?? 0) > 0
+              ? activeSkill!.manaCost
+              : (offence.manaCost ?? 0);
+          const manaRegen = defence.manaRegen ?? 0;
+          const manaAvail = defence.manaUnreserved ?? defence.mana;
+          if (skillManaPerSec > 0 && manaRegen > 0 && skillManaPerSec > manaRegen * 1.05) {
+            items.push({
+              level: 'warn',
+              title: '蓝耗高于自然回复',
+              detail: `每秒耗蓝 ${skillManaPerSec.toFixed(1)} > 回蓝 ${manaRegen.toFixed(1)}`
+            });
+          }
+          if (skillManaOnce > 0 && manaAvail > 0 && skillManaOnce > manaAvail) {
+            items.push({
+              level: 'error',
+              title: '单次施放魔力不足',
+              detail: `技能耗蓝 ${Math.round(skillManaOnce)} > 可用魔力 ${Math.round(manaAvail)}`
+            });
+          }
+          if (displayOffence.hitChance > 0 && displayOffence.hitChance < 95) {
+            items.push({
+              level: 'warn',
+              title: '命中率未达标',
+              detail: `当前 ${displayOffence.hitChance.toFixed(1)}%，建议补命中或精准`
+            });
+          }
+          if (
+            regularUsed > maxRegular ||
+            ascUsed > maxAsc ||
+            ws1Count > maxWs ||
+            ws2Count > maxWs
+          ) {
+            items.push({
+              level: 'error',
+              title: '天赋点数超出上限',
+              detail: `常规 ${regularUsed}/${maxRegular} · 升华 ${ascUsed}/${maxAsc}`
+            });
+          }
+          const errCount = items.filter((i) => i.level === 'error').length;
+          const warnCount = items.length - errCount;
+          return (
+            <section>
+              <div className="flex items-center justify-between pb-1.5 border-b border-[#252922] mb-1.5">
+                <h3 className="text-[11px] font-semibold text-[#FFB800] uppercase tracking-wider">
+                  构筑体检
+                </h3>
+                {items.length === 0 ? (
+                  <span className="text-[10px] px-1.5 py-0.5 bg-[#122016] border border-[#00E676]/50 text-[#00E676]">
+                    全部达标
+                  </span>
+                ) : (
+                  <span className="text-[10px] text-[#8E9587]">
+                    {errCount > 0 && <span className="text-[#FF3B30] mr-1.5">{errCount} 项异常</span>}
+                    {warnCount > 0 && <span className="text-[#FFB800]">{warnCount} 项预警</span>}
+                  </span>
+                )}
+              </div>
+              {items.length === 0 ? (
+                <div className="bg-[#122016]/60 border border-[#00E676]/30 px-2.5 py-1.5 text-[11px] text-[#9EE8BC]">
+                  抗性、属性、续航、精魂与天赋点数均无明显短板
+                </div>
+              ) : (
+                <div className="space-y-1">
+                  {items.map((item, idx) => (
+                    <div
+                      key={`${item.title}-${idx}`}
+                      className={`px-2 py-1 border text-[11px] ${
+                        item.level === 'error'
+                          ? 'bg-[#241212]/70 border-[#FF3B30]/45 text-[#FCA5A5]'
+                          : 'bg-[#241E10]/70 border-[#FFB800]/40 text-[#FDE68A]'
+                      }`}
+                    >
+                      <div className="font-medium leading-tight">{item.title}</div>
+                      <div className="text-[10px] opacity-85 mt-0.5">{item.detail}</div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </section>
+          );
+        })()}
+
         <section>
           <h3 className="text-[11px] font-semibold text-[#00E676] uppercase tracking-wider pb-1.5 border-b border-[#252922] mb-1">
             生存与资源
@@ -825,6 +976,21 @@ export function StatsPanel({
             value={defence.evasion}
             prevValue={prevDef?.evasion}
           />
+          {(defence.blockChance ?? 0) > 0 && (
+            <StatRow
+              label="格挡几率"
+              value={defence.blockChance ?? 0}
+              prevValue={prevDef?.blockChance}
+              suffix="%"
+            />
+          )}
+          {(defence.manaRegen ?? 0) > 0 && (
+            <StatRow
+              label="每秒回蓝"
+              value={defence.manaRegen ?? 0}
+              prevValue={prevDef?.manaRegen}
+            />
+          )}
           <div className="flex items-center justify-between py-1.5 border-b border-[#1D211A] text-xs">
             <span className="text-[#8E9587]">精魂保留 / 总量</span>
             <span
@@ -837,7 +1003,158 @@ export function StatsPanel({
               {defence.spiritReserved} / {defence.spiritTotal}
             </span>
           </div>
+          {((defence.str ?? 0) > 0 || (defence.dex ?? 0) > 0 || (defence.int ?? 0) > 0) && (
+            <div className="grid grid-cols-3 gap-1.5 pt-2">
+              {(
+                [
+                  { label: '力量', val: defence.str ?? 0, req: defence.reqStr ?? 0, color: '#F87171' },
+                  { label: '敏捷', val: defence.dex ?? 0, req: defence.reqDex ?? 0, color: '#4ADE80' },
+                  { label: '智慧', val: defence.int ?? 0, req: defence.reqInt ?? 0, color: '#60A5FA' }
+                ] as const
+              ).map((attr) => {
+                const deficit = attr.req > attr.val;
+                return (
+                  <div
+                    key={attr.label}
+                    className={`bg-[#171A15] border px-1.5 py-1 text-center ${
+                      deficit ? 'border-[#FF3B30]/70' : 'border-[#252922]'
+                    }`}
+                  >
+                    <div className="text-[10px]" style={{ color: attr.color }}>
+                      {attr.label}
+                    </div>
+                    <div
+                      className={`text-xs font-semibold ${
+                        deficit ? 'text-[#FF3B30]' : 'text-[#E6E8E3]'
+                      }`}
+                    >
+                      {Math.round(attr.val)}
+                    </div>
+                    {attr.req > 0 && (
+                      <div className="text-[9px] text-[#8E9587]">
+                        需求 {Math.round(attr.req)}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
+
+        {((defence.physicalMaxHit ?? 0) > 0 ||
+          (defence.fireMaxHit ?? 0) > 0 ||
+          (defence.coldMaxHit ?? 0) > 0 ||
+          (defence.lightningMaxHit ?? 0) > 0 ||
+          (defence.chaosMaxHit ?? 0) !== 0) && (
+          <section>
+            <div className="flex items-center justify-between pb-1.5 border-b border-[#252922] mb-1.5">
+              <h3 className="text-[11px] font-semibold text-[#38BDF8] uppercase tracking-wider">
+                五维一击线 (Max Hit)
+              </h3>
+              {(defence.effMaxHit ?? 0) > 0 && (
+                <span className="text-[10px] text-[#8E9587]">
+                  综合线 {formatNum(defence.effMaxHit ?? 0)}
+                </span>
+              )}
+            </div>
+            {(() => {
+              const rows = [
+                {
+                  key: 'physicalMaxHit' as const,
+                  label: '物理',
+                  color: '#D1D5DB',
+                  val: defence.physicalMaxHit ?? 0,
+                  prev: prevDef?.physicalMaxHit
+                },
+                {
+                  key: 'fireMaxHit' as const,
+                  label: '火焰',
+                  color: '#F97316',
+                  val: defence.fireMaxHit ?? 0,
+                  prev: prevDef?.fireMaxHit
+                },
+                {
+                  key: 'coldMaxHit' as const,
+                  label: '冰冷',
+                  color: '#38BDF8',
+                  val: defence.coldMaxHit ?? 0,
+                  prev: prevDef?.coldMaxHit
+                },
+                {
+                  key: 'lightningMaxHit' as const,
+                  label: '闪电',
+                  color: '#FACC15',
+                  val: defence.lightningMaxHit ?? 0,
+                  prev: prevDef?.lightningMaxHit
+                },
+                {
+                  key: 'chaosMaxHit' as const,
+                  label: '混沌',
+                  color: '#C084FC',
+                  val: defence.chaosMaxHit ?? 0,
+                  prev: prevDef?.chaosMaxHit
+                }
+              ];
+              const finitePos = rows.filter((r) => r.val > 0).map((r) => r.val);
+              const maxVal = finitePos.length > 0 ? Math.max(...finitePos) : 1;
+              const minVal = finitePos.length > 0 ? Math.min(...finitePos) : -1;
+              return (
+                <div className="space-y-1.5">
+                  {rows.map((r) => {
+                    const immune = r.val === -1;
+                    const isWeakest = !immune && r.val > 0 && r.val === minVal;
+                    const widthPct = immune
+                      ? 100
+                      : Math.max(4, Math.min(100, (r.val / maxVal) * 100));
+                    return (
+                      <div key={r.key} className="space-y-0.5 text-[11px]">
+                        <div className="flex items-center justify-between">
+                          <div className="flex items-center gap-1.5">
+                            <span style={{ color: r.color }}>{r.label}</span>
+                            {isWeakest && (
+                              <span className="px-1 text-[9px] bg-[#241E10] border border-[#FFB800]/50 text-[#FFB800]">
+                                短板
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            {immune ? (
+                              <span className="text-[#00E676] font-semibold">免疫</span>
+                            ) : (
+                              <>
+                                <span
+                                  className={
+                                    isWeakest ? 'text-[#FFB800] font-semibold' : 'text-[#E6E8E3]'
+                                  }
+                                >
+                                  {formatNum(r.val)}
+                                </span>
+                                {r.prev !== undefined && r.prev > 0 && (
+                                  <DeltaBadge current={r.val} previous={r.prev} />
+                                )}
+                              </>
+                            )}
+                          </div>
+                        </div>
+                        <div className="h-1 bg-[#171A15] overflow-hidden">
+                          <div
+                            className="h-full transition-all"
+                            style={{
+                              width: `${widthPct}%`,
+                              backgroundColor: immune ? '#00E676' : r.color,
+                              opacity: isWeakest ? 0.95 : 0.72
+                            }}
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </section>
+        )}
 
         <section>
           <h3 className="text-[11px] font-semibold text-[#E6E8E3] uppercase tracking-wider pb-1.5 border-b border-[#252922] mb-1">

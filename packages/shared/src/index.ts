@@ -104,6 +104,8 @@ export interface OffenceStats {
   bleedDps: number;
   poisonDps: number;
   totalDotDps: number;
+  manaCost?: number;
+  manaPerSecondCost?: number;
 }
 
 export interface DefenceStats {
@@ -119,6 +121,27 @@ export interface DefenceStats {
   lightningRes: number;
   chaosRes: number;
   effectiveHitPool: number;
+  physicalMaxHit?: number;
+  fireMaxHit?: number;
+  coldMaxHit?: number;
+  lightningMaxHit?: number;
+  chaosMaxHit?: number;
+  effMaxHit?: number;
+  fireResMax?: number;
+  coldResMax?: number;
+  lightningResMax?: number;
+  chaosResMax?: number;
+  blockChance?: number;
+  spellBlockChance?: number;
+  str?: number;
+  dex?: number;
+  int?: number;
+  reqStr?: number;
+  reqDex?: number;
+  reqInt?: number;
+  manaRegen?: number;
+  netManaRegen?: number;
+  manaUnreserved?: number;
 }
 
 export interface GemState {
@@ -535,7 +558,7 @@ export interface CalcResult {
   xml?: string;
   rawOutput?: Record<string, number | string>;
   importMeta?: {
-    sourceFormat: 'build' | 'xml' | 'pob_code' | 'url' | 'poe_account';
+    sourceFormat: 'build' | 'xml' | 'pob_code' | 'url' | 'share';
     buildName?: string;
     characterName?: string;
     league?: string;
@@ -543,38 +566,20 @@ export interface CalcResult {
   };
 }
 
-export interface PoeAccountProfile {
-  uuid?: string;
-  name: string;
-  realm?: string;
-  guild?: string;
-}
-
-export interface PoeAccountStatus {
-  configured: boolean;
-  connected: boolean;
-  needsReauth?: boolean;
-  clientIdPreview?: string;
-  redirectUri: string;
-  scopes: string[];
-  profile?: PoeAccountProfile;
-  boundAt?: string;
-  lastSyncAt?: string;
-  expiresAt?: string;
-  error?: string;
-  oauthApplicationEmail: string;
-}
-
-export interface PoeCharacterSummary {
-  id?: string;
-  name: string;
-  realm: string;
+export interface ShareBuildMeta {
+  code: string;
+  title: string;
+  createdAt: string;
+  views: number;
   className: string;
   classNameZhTw?: string;
-  league: string;
+  ascendClassName: string;
+  ascendClassNameZhTw?: string;
   level: number;
-  experience?: number;
-  current?: boolean;
+  mainSkillName?: string;
+  mainSkillNameZhTw?: string;
+  totalDps: number;
+  effectiveHitPool: number;
 }
 
 export type BuildHistorySource =
@@ -582,7 +587,7 @@ export type BuildHistorySource =
   | 'xml'
   | 'pob_code'
   | 'url'
-  | 'poe_account'
+  | 'share'
   | 'sample'
   | 'blank'
   | 'snapshot';

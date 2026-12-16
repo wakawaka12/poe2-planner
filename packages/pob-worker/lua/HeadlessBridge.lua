@@ -503,6 +503,15 @@ local function num(v)
   return 0
 end
 
+local function max_hit_num(v)
+  if type(v) == "number" and v == v then
+    if v == math.huge then return -1 end
+    if v == -math.huge then return 0 end
+    return v
+  end
+  return 0
+end
+
 local function extract_calc_result()
   local out = (build and build.calcsTab and build.calcsTab.mainOutput) or {}
   local mainSkillName = ""
@@ -546,6 +555,8 @@ local function extract_calc_result()
       bleedDps = num(out.BleedDPS),
       poisonDps = num(out.PoisonDPS),
       totalDotDps = num(out.TotalDotDPS or out.TotalDot or out.TotalDotInstance),
+      manaCost = num(out.ManaCost),
+      manaPerSecondCost = num(out.ManaPerSecondCost),
     },
     defence = {
       life = num(out.Life),
@@ -560,6 +571,27 @@ local function extract_calc_result()
       lightningRes = num(out.LightningResist),
       chaosRes = num(out.ChaosResist),
       effectiveHitPool = num(out.TotalEHP),
+      physicalMaxHit = max_hit_num(out.PhysicalMaximumHitTaken),
+      fireMaxHit = max_hit_num(out.FireMaximumHitTaken),
+      coldMaxHit = max_hit_num(out.ColdMaximumHitTaken),
+      lightningMaxHit = max_hit_num(out.LightningMaximumHitTaken),
+      chaosMaxHit = max_hit_num(out.ChaosMaximumHitTaken),
+      effMaxHit = max_hit_num(out.SecondMinimalMaximumHitTaken),
+      fireResMax = num(out.FireResistMax),
+      coldResMax = num(out.ColdResistMax),
+      lightningResMax = num(out.LightningResistMax),
+      chaosResMax = num(out.ChaosResistMax),
+      blockChance = num(out.BlockChance),
+      spellBlockChance = num(out.SpellBlockChance),
+      str = num(out.Str),
+      dex = num(out.Dex),
+      int = num(out.Int),
+      reqStr = num(out.ReqStr),
+      reqDex = num(out.ReqDex),
+      reqInt = num(out.ReqInt),
+      manaRegen = num(out.ManaRegenRecovery),
+      netManaRegen = num(out.NetManaRegen),
+      manaUnreserved = num(out.ManaUnreserved),
     },
   }
 end

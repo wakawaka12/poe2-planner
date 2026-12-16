@@ -5,7 +5,18 @@
 
 ---
 
-## 一、版本演进时间线（v0.1 → v0.4.3）
+## 一、版本演进时间线（v0.1 → v0.5.0）
+
+### v0.5.0 · 移除 GGG OAuth + M0 稳定性护栏 + M1 五维一击线体检与短链分享（2026-12-16）
+- **移除 GGG OAuth 申请与在线绑定模块**
+  - 删除 `poeAccountService.ts`、`AccountBindModal.tsx` 及全部 `/api/auth/poe/*`、`/api/account/*` 接口与前端 OAuth 回调/绑定入口，精简 [.env.example](file:///D:/projects/poe2-planner/.env.example) 与 [packages/shared/src/index.ts](file:///D:/projects/poe2-planner/packages/shared/src/index.ts) 类型。
+- **M0 · 线上稳定性与回归护栏**
+  - [apps/server/src/index.ts](file:///D:/projects/poe2-planner/apps/server/src/index.ts)：`/api/assets/icon` 接入 `iconInFlight` singleflight 并发去重、`4.5s` 请求超时与 `60s` 失败负缓存，消除 CDN 抖动引起的长尾阻塞。
+  - [packages/pob-worker/src/index.ts](file:///D:/projects/poe2-planner/packages/pob-worker/src/index.ts)：新增 `startupTimeoutMs (20s)` / `requestTimeoutMs (15s)` / `batchTimeoutMs (30s)` 三级超时策略（支持 `POB_*_TIMEOUT_MS` 环境变量）。
+  - 新增 [scripts/verify-regression.ts](file:///D:/projects/poe2-planner/scripts/verify-regression.ts)（`pnpm verify:regression`），覆盖半径珠宝、辅助阶级、符文装备联动、M1 一击线字段与短链存储服务全链路断言。
+- **M1 · 五维一击线、构筑体检与短链分享**
+  - [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 与 [StatsPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/StatsPanel.tsx)：新增物理/火焰/冰冷/闪电/混沌单次最大承伤（`Max Hit`，含 CI 混沌免疫 `-1` 与短板高亮）、格挡率、力敏智属性缺口与自动化「构筑体检」告警面板。
+  - 新建 [apps/server/src/shareService.ts](file:///D:/projects/poe2-planner/apps/server/src/shareService.ts) 并在 [apps/server/src/index.ts](file:///D:/projects/poe2-planner/apps/server/src/index.ts)、[TopBar.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/TopBar.tsx)、[App.tsx](file:///D:/projects/poe2-planner/apps/web/src/App.tsx) 打通 `/s/<code8>` 短链生成、去重、只读预览横幅与一键克隆到隔离空间。
 
 ### v0.4.3 · PoE2 1.0（Conquerors of Wraeclast）全量数据升级（2026-12-16）
 - **升级上游计算内核与词典数据集**

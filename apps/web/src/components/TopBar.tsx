@@ -7,7 +7,6 @@ import {
   FolderInput,
   GitBranch,
   History,
-  Link2,
   Maximize2,
   Minimize2,
   MoreHorizontal,
@@ -15,12 +14,12 @@ import {
   PanelRight,
   RefreshCw,
   RotateCcw,
+  Share2,
   Shield
 } from 'lucide-react';
 import type {
   BuildMutations,
   BuildState,
-  PoeAccountStatus,
   TreeClassMeta
 } from '@poe2-planner/shared';
 import { formatTerm, type TermScriptMode } from '../utils/search';
@@ -35,7 +34,7 @@ interface TopBarProps {
   historyCount: number;
   leftCollapsed: boolean;
   rightCollapsed: boolean;
-  accountStatus?: PoeAccountStatus | null;
+  sharing?: boolean;
   onChangeMainView: (view: 'tree' | 'equipment') => void;
   onChangeTermMode: (mode: TermScriptMode) => void;
   onMutate: (mutations: BuildMutations) => void;
@@ -43,7 +42,7 @@ interface TopBarProps {
   onLoadBlank: () => void;
   onOpenHistory: () => void;
   onOpenImport: () => void;
-  onOpenAccount: () => void;
+  onShareBuild: () => void;
   onToggleLeftPanel: () => void;
   onToggleRightPanel: () => void;
   onToggleFocusMode: () => void;
@@ -60,7 +59,7 @@ export function TopBar({
   historyCount,
   leftCollapsed,
   rightCollapsed,
-  accountStatus,
+  sharing,
   onChangeMainView,
   onChangeTermMode,
   onMutate,
@@ -68,7 +67,7 @@ export function TopBar({
   onLoadBlank,
   onOpenHistory,
   onOpenImport,
-  onOpenAccount,
+  onShareBuild,
   onToggleLeftPanel,
   onToggleRightPanel,
   onToggleFocusMode,
@@ -83,6 +82,20 @@ export function TopBar({
   const renderExportMenu = () =>
     exportOpen ? (
       <div className="absolute right-0 top-full mt-1 w-56 bg-[#111310] border border-[#363C31] z-50 shadow-2xl">
+        <button
+          type="button"
+          onClick={() => {
+            setExportOpen(false);
+            onShareBuild();
+          }}
+          className="w-full px-3 py-2 text-left text-xs hover:bg-[#171A15] flex items-center gap-2 border-b border-[#252922] cursor-pointer"
+        >
+          <Share2 className="w-3.5 h-3.5 text-[#38BDF8]" />
+          <div>
+            <div className="text-[#E6E8E3]">生成短链分享 (/s/...)</div>
+            <div className="text-[10px] text-[#8E9587]">微信/QQ 直开只读预览</div>
+          </div>
+        </button>
         <button
           type="button"
           onClick={() => {
@@ -256,19 +269,15 @@ export function TopBar({
                   </button>
                   <button
                     type="button"
-                    disabled={loading}
+                    disabled={!buildState || loading || sharing}
                     onClick={() => {
                       setMoreOpen(false);
-                      onOpenAccount();
+                      onShareBuild();
                     }}
-                    className="w-full px-3 py-2 text-left hover:bg-[#171A15] text-[#00E676] cursor-pointer flex items-center gap-2"
+                    className="w-full px-3 py-2 text-left hover:bg-[#171A15] text-[#38BDF8] disabled:opacity-50 cursor-pointer flex items-center gap-2"
                   >
-                    <Link2 className="w-3.5 h-3.5" />
-                    <span className="truncate">
-                      {accountStatus?.connected
-                        ? `官方账号：${accountStatus.profile?.name || '已绑定'}`
-                        : '绑定 PoE2 官方账号'}
-                    </span>
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span className="truncate">{sharing ? '生成短链中...' : '分享短链给好友'}</span>
                   </button>
                 </div>
               )}
@@ -565,28 +574,13 @@ export function TopBar({
 
         <button
           type="button"
-          onClick={onOpenAccount}
-          disabled={loading}
-          title={
-            accountStatus?.connected
-              ? `已绑定官方账号：${accountStatus.profile?.name}`
-              : '绑定 PoE2 官方账号 / 角色同步'
-          }
-          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#00E676] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+          onClick={onShareBuild}
+          disabled={!buildState || loading || sharing}
+          title="生成 8 位只读短链并复制给好友"
+          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#171A15] border border-[#252922] text-[#E6E8E3] hover:border-[#38BDF8] disabled:opacity-50 cursor-pointer whitespace-nowrap"
         >
-          {accountStatus?.connected ? (
-            <>
-              <span className="inline-block w-2 h-2 rounded-full bg-[#00E676]" />
-              <span className="max-w-[78px] truncate text-[#00E676]">
-                {accountStatus.profile?.name || '已绑定'}
-              </span>
-            </>
-          ) : (
-            <>
-              <Link2 className="w-3.5 h-3.5 text-[#00E676]" />
-              账号
-            </>
-          )}
+          <Share2 className="w-3.5 h-3.5 text-[#38BDF8]" />
+          {sharing ? '生成中...' : '分享短链'}
         </button>
 
         <div className="relative z-50">

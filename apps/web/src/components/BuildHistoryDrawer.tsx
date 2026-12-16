@@ -32,12 +32,13 @@ interface BuildHistoryDrawerProps {
   onDelete: (id: string) => Promise<void> | void;
 }
 
-const SOURCE_LABELS: Record<BuildHistorySource, string> = {
+const SOURCE_LABELS: Record<string, string> = {
   build: '.build',
   xml: 'XML',
   pob_code: '分享码',
   url: '外链',
-  poe_account: '官方角色',
+  share: '短链',
+  poe_account: '旧导入',
   sample: '示范',
   blank: '空白',
   snapshot: '快照'

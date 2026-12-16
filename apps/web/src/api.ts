@@ -10,9 +10,8 @@ import type {
   ItemModPoolResponse,
   NodePowerResult,
   ParsedItemResult,
-  PoeAccountStatus,
-  PoeCharacterSummary,
   RuneMetaItem,
+  ShareBuildMeta,
   TreeMetaResponse,
   UniqueItemTemplate,
   UniqueJewelTemplate
@@ -177,48 +176,23 @@ export function exportBuildApi(
   });
 }
 
-export async function fetchPoeAccountStatus(reload = false): Promise<PoeAccountStatus> {
-  const qs = reload ? '?reload=1' : '';
-  const res = await requestJson<{ ok: boolean; status: PoeAccountStatus }>(
-    `/api/auth/poe/status${qs}`
-  );
-  return res.status;
-}
-
-export function startPoeOAuthLoginUrl(): string {
-  return '/api/auth/poe/login?redirect=1';
-}
-
-export async function unbindPoeAccountApi(): Promise<PoeAccountStatus> {
-  const res = await requestJson<{ ok: boolean; status: PoeAccountStatus }>(
-    '/api/auth/poe/unbind',
-    {
-      method: 'POST',
-      body: '{}'
-    }
-  );
-  return res.status;
-}
-
-export async function fetchPoeCharactersApi(): Promise<PoeCharacterSummary[]> {
-  const res = await requestJson<{ ok: boolean; characters: PoeCharacterSummary[] }>(
-    '/api/account/characters'
-  );
-  return res.characters;
-}
-
-export function importPoeCharacterApi(name: string): Promise<CalcResult> {
-  return requestJson<CalcResult>(`/api/account/characters/${encodeURIComponent(name)}/import`, {
+export function createShareLinkApi(payload: {
+  xml: string;
+  title?: string;
+  calc?: CalcResult;
+}): Promise<{ ok: boolean; code: string; path: string; meta: ShareBuildMeta }> {
+  return requestJson('/api/shares', {
     method: 'POST',
-    body: '{}'
+    body: JSON.stringify(payload)
   });
 }
 
-export function importPoeCharacterJsonApi(characterJson: string): Promise<CalcResult> {
-  return requestJson<CalcResult>('/api/account/import-character-json', {
-    method: 'POST',
-    body: JSON.stringify({ characterJson })
-  });
+export function fetchSharedBuildApi(code: string): Promise<{
+  ok: boolean;
+  meta: ShareBuildMeta;
+  calc: CalcResult;
+}> {
+  return requestJson(`/api/shares/${encodeURIComponent(code)}`);
 }
 
 export async function fetchBuildHistoryApi(): Promise<BuildHistorySummary[]> {
