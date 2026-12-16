@@ -32,9 +32,26 @@ interface RawTreeNode {
   ascendancyName?: string;
   classesStart?: string[];
   stats?: string[];
+  recipe?: string[];
   options?: Record<string, { name?: string; icon?: string; stats?: string[] }>;
   connections?: Array<{ id: number; orbit?: number }>;
 }
+
+export const EMOTION_ZH_TW: Record<string, string> = {
+  Ire: '憤怒',
+  Guilt: '罪惡',
+  Greed: '貪婪',
+  Paranoia: '偏執',
+  Envy: '忌妒',
+  Disgust: '厭惡',
+  Despair: '絕望',
+  Fear: '恐懼',
+  Suffering: '苦難',
+  Isolation: '孤立',
+  Contempt: '怨恨',
+  Ferocity: '蔑視',
+  Melancholy: '憂鬱'
+};
 
 const CLASS_START_ATTR_ZH_TW: Record<number, string> = {
   54447: '智慧區',
@@ -84,6 +101,18 @@ export async function loadTreeMeta(
   }
   const raw = JSON.parse(await readFile(treePath, 'utf8')) as RawTreeJson;
   const { orbitRadii, orbitAnglesByOrbit } = raw.constants;
+
+  const recipeByName = new Map<string, string[]>();
+  try {
+    const raw05 = JSON.parse(await readFile(tree05Path, 'utf8')) as RawTreeJson;
+    for (const rn of Object.values(raw05.nodes)) {
+      if (rn.isNotable && rn.name && Array.isArray(rn.recipe) && rn.recipe.length > 0) {
+        recipeByName.set(rn.name, rn.recipe);
+      }
+    }
+  } catch {
+    // 若缺少 0_5 天赋文件则忽略回退配方
+  }
 
   let spriteIndex: {
     tileSize: number;
@@ -175,6 +204,14 @@ export async function loadTreeMeta(
       }
     }
 
+    const recipe =
+      Array.isArray(rawNode.recipe) && rawNode.recipe.length > 0
+        ? rawNode.recipe
+        : rawNode.isNotable && rawNode.name
+          ? recipeByName.get(rawNode.name)
+          : undefined;
+    const recipeZhTw = recipe?.map((oil) => EMOTION_ZH_TW[oil] ?? oil);
+
     nodeMap.set(rawNode.skill, {
       id: rawNode.skill,
       name: rawNode.name ?? '',
@@ -196,6 +233,7 @@ export async function loadTreeMeta(
       startAttributeLabelZhTw,
       options: optionsView,
       stats: translatedStats,
+      ...(recipe ? { recipe, recipeZhTw } : {}),
       neighbors: []
     });
     neighborMap.set(rawNode.skill, new Set<number>());

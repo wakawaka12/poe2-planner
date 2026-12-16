@@ -1,16 +1,16 @@
 # PoE2 配装模拟器 · 后续迭代规划（v0.5 → v1.0）
 
 > **线上正式站点**：`https://poe2.girlspoetic.top`（兼容保留 `http://124.222.202.211:8088`）  
-> **当前版本**：`v0.5.0`（2026-12-16，PoE2 1.0 全量数据）  
-> **当前研发状态**：🚀 **全力推进 `M0 → M6` 硬核玩法路线图**（已彻底移除 GGG OAuth 在线读取相关功能，全程专注纯玩法工具，不引入 AI 生成能力）。
+> **当前版本**：`v0.6.0`（2026-12-16，PoE2 1.0 全量数据）  
+> **当前研发状态**：🚀 **全力推进 `M0 → M6` 硬核玩法路线图**（已完成 `M0 → M2`，下一里程碑为 `M3：A/B 对比 + 天赋撤回/重做 + 多阶段预设`）。
 
 ---
 
-## 一、当前线上基线（v0.5.0 已完成）
+## 一、当前线上基线（v0.6.0 已完成）
 
 - **PoE2 1.0（Conquerors of Wraeclast）全量数据与图集**：PoB2 `0.26.0`（`TreeData/1_0`，`5,422` 原始节点 / `663` 双态 WebP 图标），支持 `決鬥者`、`暗影刺客` 新职业及 `Ctrl+Alt+C` 高级词缀粘贴。
-- **M0 稳定性护栏与自动化回归**：`/api/assets/icon` 接入 singleflight 合并、4.5s 超时与 60s 负缓存；LuaJIT Worker 支持 `startup / request / batch` 三级超时配置；核心回归套件 `pnpm verify:regression` 固化入库。
-- **M1（v0.5）五维一击线体检与短链分享**：导出物/火/冰/电/混单次最大承伤与混沌免疫识别，内置抗性/属性/魔力续航/命中/点数体检预警；支持生成 `/s/<code8>` 8 位只读短链并支持好友一键克隆至本地空间。
+- **M0 & M1（v0.5）底座与体检分享**：图标代理 singleflight+超时负缓存、Worker 三级超时、`pnpm verify:regression` 回归护栏；五维一击线（Max Hit）+ 构筑体检告警面板；`/s/<code8>` 短链只读分享与一键克隆。
+- **M2（v0.6）硬核深度分析**：画布渲染已镶嵌珠宝真实范围圆环（含 `Controlled Metamorphosis` 环形与 `From Nothing` 目标核心圆环）及全树 `66` 珠宝孔最优孔位排行；项链涂油 `Top 15` 批算排行与蒸馏情绪配方一键试涂；多技能合并总输出 `Full DPS`（`includeInFullDPS` / `×N` 实例倍率）。
 - **多端数据隔离与手机端适配**：基于 `poe2_uid` Cookie + `X-Client-Id` 按设备彻底隔离历史构筑；移动端（`< 1024px`）具备 4-Tab 底部导航、单指拖动/双指捏合缩放与分屏装备台。
 
 ---
@@ -22,8 +22,8 @@
 ```mermaid
 flowchart LR
   M0["M0 (已完成): 线上抗压 + 回归固化"] --> M1["M1 (v0.5 已上线): 五维一击线体检 + 短链分享"]
-  M1 --> M2["M2 (v0.6 下一步): 珠宝圆环可视化 + 涂油排行 + Full DPS"]
-  M2 --> M3["M3 (v0.7): A/B 对比 + 天赋撤回 + 多阶段预设"]
+  M1 --> M2["M2 (v0.6 已上线): 珠宝圆环可视化 + 涂油排行 + Full DPS"]
+  M2 --> M3["M3 (v0.7 下一步): A/B 对比 + 天赋撤回 + 多阶段预设"]
   M3 --> M4["M4 (v0.8): 市集一键 Weighted Sum 搜装"]
   M4 --> M5["M5 (v0.9): 做装模拟器 + 蒙特卡洛成本 + 穿戴试算"]
   M5 --> M6["M6 (v1.0): 洗图/扫货正则生成器 + 异界天赋树"]
@@ -40,10 +40,10 @@ flowchart LR
 1. [x] **五维一击线（Max Hit）+ 构筑体检面板**：在 [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 与 [StatsPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/StatsPanel.tsx) 展示物/火/冰/电/混单次最大承伤及短板标示，自动诊断“抗性未满、负混沌抗、力敏智缺口、精魂超限、蓝耗大于回蓝、命中不足、点数溢出”。
 2. [x] **短链接一键分享（`/s/<code8>`）**：新建 [shareService.ts](file:///D:/projects/poe2-planner/apps/server/src/shareService.ts) 存储 8 位只读短链快照（同构筑自动去重），好友直开只读预览并支持一键“克隆到我的空间”。
 
-#### M2（v0.6）· 硬核配装深度分析
-1. **珠宝半径圆环可视化 + 最优孔位推荐**：基于 `v0.4.1` 精确半径数据，直接在 [PassiveTreeCanvas.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/PassiveTreeCanvas.tsx) 渲染 `From Nothing` / `Controlled Metamorphosis` / 常规小中大超大圆环，实时统计圈内节点加成并遍历全树珠宝孔给出最优插槽排行。
-2. **项链涂油（蒸馏情绪）Top 15 排行 + 配方查询**：在 [treeLoader.ts](file:///D:/projects/poe2-planner/apps/server/src/treeLoader.ts) 导出核心天赋 `recipe`，[HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 批算全树未点核心天赋的 DPS / EHP 提升，展示 3 瓶蒸馏情绪中文配方并支持一键试涂对比。
-3. **多技能合并总输出（`Full DPS`）**：打通 `includeInFullDPS` 与 `groupCount`，在 [LeftPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/LeftPanel.tsx) 与 [StatsPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/StatsPanel.tsx) 汇总主力/图腾/触发/召唤物真实综合总输出与各技能占比。
+#### M2（v0.6）· 硬核配装深度分析（已完成）
+1. [x] **珠宝半径圆环可视化 + 最优孔位推荐**：基于 `0.26.0` 精确半径（`0.84` 倍率），在 [PassiveTreeCanvas.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/PassiveTreeCanvas.tsx) 渲染 `From Nothing` / `Controlled Metamorphosis` / 常规小中大超大圆环，并提供全树珠宝孔实时评分排行与悬停预览。
+2. [x] **项链涂油（蒸馏情绪）Top 15 排行 + 配方查询**：在 [treeLoader.ts](file:///D:/projects/poe2-planner/apps/server/src/treeLoader.ts) 导出核心天赋 `recipe` 与 13 种情绪中文映射，[HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 与 [AnointRankCard.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/AnointRankCard.tsx) 实现全树批算排行与一键试涂/清除。
+3. [x] **多技能合并总输出（`Full DPS`）**：打通 `includeInFullDPS` 与 `groupCount`，在 [LeftPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/LeftPanel.tsx) 与 [StatsPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/StatsPanel.tsx) 汇总多技能真实总输出与技能占比条。
 
 #### M3（v0.7）· 对比、手感与分阶段成长
 1. **A / B 构筑差异对比（Build Diff）**：在 [BuildHistoryDrawer.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/BuildHistoryDrawer.tsx) 勾选两条构筑，弹窗对比面板数值差额、天赋树增删节点清单与换装槽位变化。

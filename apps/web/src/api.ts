@@ -1,4 +1,5 @@
 import type {
+  AnointRankResult,
   BuildHistorySource,
   BuildHistorySummary,
   BuildMutations,
@@ -153,6 +154,13 @@ export function computeNodePowerApi(xml: string, maxDist = 3): Promise<NodePower
 
 export function analyzeDamageApi(xml: string): Promise<DamageAnalysisResult> {
   return requestJson<DamageAnalysisResult>('/api/calc/analysis', {
+    method: 'POST',
+    body: JSON.stringify({ xml })
+  });
+}
+
+export function computeAnointRankApi(xml: string): Promise<AnointRankResult> {
+  return requestJson<AnointRankResult>('/api/calc/anoints', {
     method: 'POST',
     body: JSON.stringify({ xml })
   });

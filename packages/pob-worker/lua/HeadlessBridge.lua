@@ -512,6 +512,11 @@ local function max_hit_num(v)
   return 0
 end
 
+local function json_array(tbl)
+  setmetatable(tbl, { __jsontype = "array" })
+  return tbl
+end
+
 local function extract_calc_result()
   local out = (build and build.calcsTab and build.calcsTab.mainOutput) or {}
   local mainSkillName = ""
@@ -532,6 +537,28 @@ local function extract_calc_result()
   local mainIsTotem = (mainSf.totem == true)
     or (SkillType and SkillType.SummonsTotem and mainSt[SkillType.SummonsTotem] == true)
     or (mainTotemCount > 0)
+
+  local fullDpsTotal = num(out.FullDPS)
+  local fullDpsSkills = json_array({})
+  if type(out.SkillDPS) == "table" then
+    for _, sk in ipairs(out.SkillDPS) do
+      local dpsVal = num(sk.dps)
+      if dpsVal > 0 then
+        local cnt = math.max(1, tonumber(sk.count) or 1)
+        local tot = dpsVal * cnt
+        table.insert(fullDpsSkills, {
+          name = tostring(sk.name or ""),
+          dps = dpsVal,
+          count = cnt,
+          totalDps = tot,
+          sharePct = fullDpsTotal > 0 and (tot / fullDpsTotal * 100) or 0,
+          trigger = type(sk.trigger) == "string" and sk.trigger or "",
+          skillPart = type(sk.skillPart) == "string" and sk.skillPart or "",
+          source = type(sk.source) == "string" and sk.source or "",
+        })
+      end
+    end
+  end
 
   return {
     buildInfo = {
@@ -557,6 +584,9 @@ local function extract_calc_result()
       totalDotDps = num(out.TotalDotDPS or out.TotalDot or out.TotalDotInstance),
       manaCost = num(out.ManaCost),
       manaPerSecondCost = num(out.ManaPerSecondCost),
+      fullDps = fullDpsTotal,
+      fullDotDps = num(out.FullDotDPS),
+      fullDpsSkills = fullDpsSkills,
     },
     defence = {
       life = num(out.Life),
@@ -594,11 +624,6 @@ local function extract_calc_result()
       manaUnreserved = num(out.ManaUnreserved),
     },
   }
-end
-
-local function json_array(tbl)
-  setmetatable(tbl, { __jsontype = "array" })
-  return tbl
 end
 
 local function extract_build_state()
@@ -963,6 +988,8 @@ local function extract_build_state()
           weaponSetLocked = wsLocked,
           weaponSetForcedBoth = wsForcedBoth,
           activeWeaponSet = groupActiveWs,
+          includeInFullDPS = group.includeInFullDPS == true,
+          groupCount = math.max(1, tonumber(group.groupCount) or 1),
           gems = gems,
           activeSkills = activeSkillsByGroup[gIdx] or json_array({}),
         })
@@ -1046,6 +1073,7 @@ local function extract_build_state()
 
   local jewels = json_array({})
   if build and build.itemsTab and build.itemsTab.sockets and spec and spec.allocNodes then
+    local mult = (data and data.gameConstants and tonumber(data.gameConstants["PassiveTreeJewelDistanceMultiplier"])) or 0.84
     local socketIds = {}
     for nodeId, slot in pairs(build.itemsTab.sockets) do
       if type(nodeId) == "number" and spec.allocNodes[nodeId] and not slot.inactive then
@@ -1057,6 +1085,23 @@ local function extract_build_state()
       local slot = build.itemsTab.sockets[nodeId]
       local itemId = tonumber(slot.selItemId) or 0
       local item = itemId > 0 and build.itemsTab.items[itemId] or nil
+      local radIdx = item and ((spec.GetJewelRadiusIndex and spec:GetJewelRadiusIndex(item)) or item.jewelRadiusIndex) or nil
+      local radData = radIdx and data and data.jewelRadius and data.jewelRadius[radIdx] or nil
+      local fnKeystones = json_array({})
+      if item and item.jewelData and item.jewelData.fromNothingKeystone and item.jewelData.fromNothingKeystones and spec.tree and spec.tree.keystoneMap then
+        for keyName, enabledFlag in pairs(item.jewelData.fromNothingKeystones) do
+          if enabledFlag then
+            local kn = spec.tree.keystoneMap[keyName]
+            if kn and kn.id then
+              table.insert(fnKeystones, {
+                nodeId = kn.id,
+                name = kn.dn or tostring(keyName),
+              })
+            end
+          end
+        end
+        table.sort(fnKeystones, function(a, b) return a.nodeId < b.nodeId end)
+      end
       table.insert(jewels, {
         nodeId = nodeId,
         itemId = itemId,
@@ -1065,7 +1110,32 @@ local function extract_build_state()
         rarity = item and item.rarity or "",
         raw = item and item.raw or "",
         mods = json_array({}),
+        radiusIndex = radIdx or 0,
+        radiusInner = radData and math.floor((tonumber(radData.inner) or 0) * mult + 0.5) or 0,
+        radiusOuter = radData and math.floor((tonumber(radData.outer) or 0) * mult + 0.5) or 0,
+        radiusLabel = radData and radData.label or "",
+        radiusColor = radData and radData.col or "",
+        fromNothingKeystones = fnKeystones,
       })
+    end
+  end
+
+  local currentAnointName = ""
+  if build and build.itemsTab and build.itemsTab.slots and build.itemsTab.slots["Amulet"] then
+    local amSlot = build.itemsTab.slots["Amulet"]
+    local amId = tonumber(amSlot.selItemId) or 0
+    local amItem = amId > 0 and build.itemsTab.items[amId] or nil
+    if amItem and amItem.enchantModLines then
+      for _, modLine in ipairs(amItem.enchantModLines) do
+        local lineText = type(modLine) == "table" and modLine.line or nil
+        if type(lineText) == "string" then
+          local allocated = lineText:match("^Allocates%s+(.+)$")
+          if allocated and allocated ~= "" then
+            currentAnointName = allocated:gsub("^%s+", ""):gsub("%s+$", "")
+            break
+          end
+        end
+      end
     end
   end
 
@@ -1129,6 +1199,7 @@ local function extract_build_state()
     mainSocketGroup = (build and tonumber(build.mainSocketGroup)) or 1,
     activeWeaponSet = activeWs,
     useSecondWeaponSet = useSecondWs,
+    currentAnointName = currentAnointName,
     config = configState,
     tree = {
       nodes = nodes,
@@ -1281,6 +1352,52 @@ local function apply_mutations(mut)
         g.set2 = s2
         build.skillsTab:ProcessSocketGroup(g)
       end
+    end
+  end
+
+  if mut.setSkillFullDps and mut.setSkillFullDps.groupIndex and build.skillsTab and build.skillsTab.socketGroupList then
+    local g = build.skillsTab.socketGroupList[tonumber(mut.setSkillFullDps.groupIndex)]
+    if g then
+      if mut.setSkillFullDps.includeInFullDPS ~= nil then
+        g.includeInFullDPS = (mut.setSkillFullDps.includeInFullDPS == true)
+      end
+      if mut.setSkillFullDps.groupCount ~= nil then
+        local cnt = math.floor(tonumber(mut.setSkillFullDps.groupCount) or 1)
+        g.groupCount = math.max(1, math.min(99, cnt))
+      end
+      build.skillsTab:ProcessSocketGroup(g)
+    end
+  end
+
+  if mut.anointAmulet and build.itemsTab and build.itemsTab.slots and build.itemsTab.slots["Amulet"] then
+    local slot = build.itemsTab.slots["Amulet"]
+    local itemId = tonumber(slot.selItemId) or 0
+    local item = itemId > 0 and build.itemsTab.items[itemId] or nil
+    local targetName = type(mut.anointAmulet.notableName) == "string"
+      and mut.anointAmulet.notableName:gsub("^%s+", ""):gsub("%s+$", "")
+      or ""
+    if not item and targetName ~= "" then
+      item = new("Item"):Item("Rarity: RARE\nAnointed Amulet\nAmber Amulet\nImplicits: 0")
+      build.itemsTab:AddItem(item, true)
+      slot:SetSelItemId(item.id)
+    end
+    if item then
+      item.enchantModLines = item.enchantModLines or {}
+      local filtered = {}
+      for _, ml in ipairs(item.enchantModLines) do
+        local lineText = type(ml) == "table" and ml.line or ""
+        if not lineText:match("^Allocates%s+") then
+          table.insert(filtered, ml)
+        end
+      end
+      if targetName ~= "" then
+        table.insert(filtered, 1, { enchant = true, line = "Allocates " .. targetName })
+      end
+      item.enchantModLines = filtered
+      if item.BuildAndParseRaw then
+        item:BuildAndParseRaw()
+      end
+      build.itemsTab:PopulateSlots()
     end
   end
 
@@ -1547,6 +1664,104 @@ while true do
           baseEhp = baseEhp,
           evaluatedCount = evaluated,
           nodes = json_array(list),
+        }
+      end)
+      if not ok then
+        send_json({ id = req.id, ok = false, error = tostring(err) })
+      else
+        payload.id = req.id
+        payload.ok = true
+        send_json(payload)
+      end
+    elseif req.action == "anoint_power" then
+      local payload = nil
+      local ok, err = pcall(function()
+        loadBuildFromXML(req.xml or "", "AnointPower")
+        runCallback("OnFrame")
+        local currentAnointName = ""
+        if build and build.itemsTab and build.itemsTab.slots and build.itemsTab.slots["Amulet"] then
+          local amId = tonumber(build.itemsTab.slots["Amulet"].selItemId) or 0
+          local amItem = amId > 0 and build.itemsTab.items[amId] or nil
+          if amItem and amItem.enchantModLines then
+            for _, modLine in ipairs(amItem.enchantModLines) do
+              local lt = type(modLine) == "table" and modLine.line or nil
+              if type(lt) == "string" then
+                local alloc = lt:match("^Allocates%s+(.+)$")
+                if alloc and alloc ~= "" then
+                  currentAnointName = alloc:gsub("^%s+", ""):gsub("%s+$", "")
+                  break
+                end
+              end
+            end
+          end
+        end
+
+        local calcFunc, calcBase = build.calcsTab:GetMiscCalculator()
+        local baseDps = num(calcBase.CombinedDPS)
+        if baseDps <= 0 then baseDps = num(calcBase.TotalDPS) end
+        local baseEhp = num(calcBase.TotalEHP)
+        local baseLife = num(calcBase.Life)
+        local baseEs = num(calcBase.EnergyShield)
+        local granted = (build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.grantedPassives) or {}
+        local cache = {}
+        local evaluated = 0
+        local allEntries = {}
+        for nodeId, node in pairs(build.spec.nodes) do
+          if type(nodeId) == "number" and node.type == "Notable" and not node.ascendancyName and not node.alloc and not granted[nodeId] and node.modKey ~= "" and type(node.dn) == "string" and node.dn ~= "" then
+            evaluated = evaluated + 1
+            if not cache[node.modKey] then
+              cache[node.modKey] = calcFunc({ addNodes = { [node] = true } }, false)
+            end
+            local out = cache[node.modKey]
+            local nextDps = num(out.CombinedDPS)
+            if nextDps <= 0 then nextDps = num(out.TotalDPS) end
+            local nextEhp = num(out.TotalEHP)
+            local dpsDelta = nextDps - baseDps
+            local ehpDelta = nextEhp - baseEhp
+            local dpsPct = baseDps > 0 and (dpsDelta / baseDps * 100) or 0
+            local ehpPct = baseEhp > 0 and (ehpDelta / baseEhp * 100) or 0
+            if dpsPct > 0.01 or ehpPct > 0.01 then
+              table.insert(allEntries, {
+                id = nodeId,
+                name = node.dn,
+                dpsDelta = dpsDelta,
+                dpsDeltaPct = dpsPct,
+                ehpDelta = ehpDelta,
+                ehpDeltaPct = ehpPct,
+                lifeDelta = num(out.Life) - baseLife,
+                esDelta = num(out.EnergyShield) - baseEs,
+                stats = json_array(node.sd or {}),
+              })
+            end
+          end
+        end
+
+        local byDpsAll = {}
+        local byEhpAll = {}
+        for _, e in ipairs(allEntries) do
+          if e.dpsDeltaPct > 0.01 then table.insert(byDpsAll, e) end
+          if e.ehpDeltaPct > 0.01 then table.insert(byEhpAll, e) end
+        end
+        table.sort(byDpsAll, function(a, b)
+          if a.dpsDeltaPct ~= b.dpsDeltaPct then return a.dpsDeltaPct > b.dpsDeltaPct end
+          return a.ehpDeltaPct > b.ehpDeltaPct
+        end)
+        table.sort(byEhpAll, function(a, b)
+          if a.ehpDeltaPct ~= b.ehpDeltaPct then return a.ehpDeltaPct > b.ehpDeltaPct end
+          return a.dpsDeltaPct > b.dpsDeltaPct
+        end)
+        local byDps = json_array({})
+        for i = 1, math.min(20, #byDpsAll) do table.insert(byDps, byDpsAll[i]) end
+        local byEhp = json_array({})
+        for i = 1, math.min(20, #byEhpAll) do table.insert(byEhp, byEhpAll[i]) end
+
+        payload = {
+          baseDps = baseDps,
+          baseEhp = baseEhp,
+          currentAnointName = currentAnointName,
+          evaluatedCount = evaluated,
+          byDps = byDps,
+          byEhp = byEhp,
         }
       end)
       if not ok then

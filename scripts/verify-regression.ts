@@ -320,6 +320,57 @@ async function main() {
       await rm(tmpSharesDir, { recursive: true, force: true });
     }
 
+    // 6. M2 多技能合并总输出 (Full DPS) + groupCount 倍率校验
+    const fdps1 = await pool.mutateAndEvaluate(sampleXml, {
+      setSkillFullDps: { groupIndex: 5, includeInFullDPS: true, groupCount: 1 }
+    });
+    assert.equal(fdps1.ok, true);
+    assert((fdps1.offence.fullDps ?? 0) > 0, '开启 includeInFullDPS 后 fullDps 应 > 0');
+    assert((fdps1.offence.fullDpsSkills?.length ?? 0) >= 1, 'fullDpsSkills 应包含至少 1 条技能');
+    const fdps2 = await pool.mutateAndEvaluate(fdps1.xml!, {
+      setSkillFullDps: { groupIndex: 5, includeInFullDPS: true, groupCount: 2 }
+    });
+    assert.equal(fdps2.ok, true);
+    assert(
+      (fdps2.offence.fullDps ?? 0) > (fdps1.offence.fullDps ?? 0) * 1.8,
+      `groupCount=2 (${fdps2.offence.fullDps}) 应接近翻倍大于 groupCount=1 (${fdps1.offence.fullDps})`
+    );
+    console.log(
+      `[PASS 6] Full DPS(x1=${Math.round(fdps1.offence.fullDps!)}, x2=${Math.round(fdps2.offence.fullDps!)}) 校验通过`
+    );
+
+    // 7. M2 项链涂油排行 (computeAnointPower) + 一键试涂 (anointAmulet)
+    const anointRank = await pool.computeAnointPower(sampleXml);
+    assert.equal(anointRank.ok, true);
+    assert(anointRank.evaluatedCount > 200, '涂油评估核心节点数应 > 200');
+    assert(anointRank.byDps.length >= 5 && anointRank.byEhp.length >= 5, 'DPS/EHP 排行应均有 >= 5 条');
+    const topAnoint = anointRank.byDps[0];
+    const anointed = await pool.mutateAndEvaluate(sampleXml, {
+      anointAmulet: { notableName: topAnoint.name }
+    });
+    assert.equal(anointed.ok, true);
+    assert.equal(anointed.state?.currentAnointName, topAnoint.name, '试涂后 currentAnointName 应匹配');
+    assert(
+      anointed.offence.combinedDps > sampleCalc.offence.combinedDps,
+      `试涂 ${topAnoint.name} 后 DPS (${anointed.offence.combinedDps}) 应高于基准 (${sampleCalc.offence.combinedDps})`
+    );
+    const cleared = await pool.mutateAndEvaluate(anointed.xml!, {
+      anointAmulet: { notableName: null }
+    });
+    assert.equal(cleared.state?.currentAnointName || '', '', '清除涂油后 currentAnointName 应为空');
+    console.log(
+      `[PASS 7] 项链涂油批算 (${anointRank.evaluatedCount} 核心, ${anointRank.durationMs}ms) 与试涂「${topAnoint.name}」(+${topAnoint.dpsDeltaPct.toFixed(1)}% DPS) 校验通过`
+    );
+
+    // 8. M2 珠宝半径与 From Nothing Keystone 导出校验
+    const fnJewel = inspectFn.state?.jewels?.find((j) => (j.fromNothingKeystones?.length ?? 0) > 0);
+    assert(fnJewel && fnJewel.fromNothingKeystones![0].nodeId > 0, 'From Nothing 应导出目标核心节点 ID');
+    const metaJewel = inspectMeta.state?.jewels?.find((j) => (j.radiusInner ?? 0) > 0 && (j.radiusOuter ?? 0) > (j.radiusInner ?? 0));
+    assert(metaJewel, 'Controlled Metamorphosis 应导出有效内外径 radiusInner / radiusOuter');
+    console.log(
+      `[PASS 8] 珠宝半径数据导出通过 (FromNothing Keystone=${fnJewel.fromNothingKeystones![0].name}, Ring=${metaJewel.radiusInner}~${metaJewel.radiusOuter})`
+    );
+
     console.log('ALL REGRESSION CHECKS PASSED!');
   } finally {
     await pool.close();

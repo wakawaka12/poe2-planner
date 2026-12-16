@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type {
+  AnointRankResult,
   BuildMutations,
   BuildState,
   CalcResult,
@@ -381,6 +382,38 @@ export class PobWorkerPool {
       baseEhp: Number(msg.baseEhp ?? 0),
       evaluatedCount: Number(msg.evaluatedCount ?? 0),
       nodes: (Array.isArray(msg.nodes) ? msg.nodes : []) as NodePowerResult['nodes']
+    };
+  }
+
+  async computeAnointPower(xml: string): Promise<AnointRankResult> {
+    const { msg, durationMs } = await this.sendRequest(
+      { action: 'anoint_power', xml },
+      this.batchTimeoutMs
+    );
+    if (msg.ok !== true) {
+      return {
+        ok: false,
+        error: String(msg.error ?? 'Anoint power calculation failed'),
+        durationMs,
+        baseDps: 0,
+        baseEhp: 0,
+        evaluatedCount: 0,
+        byDps: [],
+        byEhp: []
+      };
+    }
+    return {
+      ok: true,
+      durationMs,
+      baseDps: Number(msg.baseDps ?? 0),
+      baseEhp: Number(msg.baseEhp ?? 0),
+      currentAnointName:
+        typeof msg.currentAnointName === 'string' && msg.currentAnointName
+          ? msg.currentAnointName
+          : undefined,
+      evaluatedCount: Number(msg.evaluatedCount ?? 0),
+      byDps: (Array.isArray(msg.byDps) ? msg.byDps : []) as AnointRankResult['byDps'],
+      byEhp: (Array.isArray(msg.byEhp) ? msg.byEhp : []) as AnointRankResult['byEhp']
     };
   }
 

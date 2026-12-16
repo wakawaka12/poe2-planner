@@ -554,6 +554,65 @@ export function LeftPanel({
                     </div>
 
                     <div className="flex items-center gap-1 shrink-0">
+                      <button
+                        type="button"
+                        disabled={loading || !group.enabled}
+                        title="计入多技能合并总输出 (Full DPS)"
+                        onClick={() =>
+                          onMutate({
+                            setSkillFullDps: {
+                              groupIndex: group.index,
+                              includeInFullDPS: !group.includeInFullDPS
+                            }
+                          })
+                        }
+                        className={`text-[10px] px-1.5 py-0.5 border cursor-pointer disabled:opacity-40 ${
+                          group.includeInFullDPS
+                            ? 'bg-[#2C220B] border-[#FFB800] text-[#FFB800] font-semibold'
+                            : 'bg-[#111310] border-[#363C31] text-[#8E9587] hover:text-[#FFB800]'
+                        }`}
+                      >
+                        总伤
+                      </button>
+                      {group.includeInFullDPS && (
+                        <div className="flex items-center border border-[#363C31] bg-[#111310] text-[10px]">
+                          <button
+                            type="button"
+                            disabled={loading || (group.groupCount ?? 1) <= 1}
+                            onClick={() =>
+                              onMutate({
+                                setSkillFullDps: {
+                                  groupIndex: group.index,
+                                  groupCount: Math.max(1, (group.groupCount ?? 1) - 1)
+                                }
+                              })
+                            }
+                            className="px-1 py-0.5 text-[#8E9587] hover:text-[#E6E8E3] disabled:opacity-40 cursor-pointer"
+                            title="减少计入实例数量"
+                          >
+                            -
+                          </button>
+                          <span className="px-1 text-[#FFB800] font-mono">
+                            ×{group.groupCount ?? 1}
+                          </span>
+                          <button
+                            type="button"
+                            disabled={loading || (group.groupCount ?? 1) >= 20}
+                            onClick={() =>
+                              onMutate({
+                                setSkillFullDps: {
+                                  groupIndex: group.index,
+                                  groupCount: Math.min(20, (group.groupCount ?? 1) + 1)
+                                }
+                              })
+                            }
+                            className="px-1 py-0.5 text-[#8E9587] hover:text-[#E6E8E3] disabled:opacity-40 cursor-pointer"
+                            title="增加计入实例数量（如多图腾 / 多释放）"
+                          >
+                            +
+                          </button>
+                        </div>
+                      )}
                       {isMain ? (
                         <span className="text-[10px] px-1.5 py-0.5 bg-[#FFB800] text-[#0B0C0A] font-semibold">
                           主力计算

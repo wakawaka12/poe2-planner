@@ -10,6 +10,7 @@ import type {
 } from '@poe2-planner/shared';
 import { computePassivePointBudget } from '../utils/passivePoints';
 import { formatTerm, type TermScriptMode } from '../utils/search';
+import { AnointRankCard } from './AnointRankCard';
 import { DamageAnalysisCard } from './DamageAnalysisCard';
 
 interface StatsPanelProps {
@@ -533,6 +534,54 @@ export function StatsPanel({
         </div>
       </div>
 
+      {/* 多技能合并总输出 Full DPS 区块 */}
+      <div className="px-3.5 py-2 border-b border-[#252922] bg-[#121511]">
+        <div className="flex items-center justify-between text-[11px]">
+          <span className="text-[#8E9587]">多技能合并总输出 (Full DPS)</span>
+          {(offence.fullDps ?? 0) > 0 ? (
+            <div className="text-right">
+              <span className="text-sm font-bold text-[#00E676]">
+                {formatNum(offence.fullDps ?? 0)}
+              </span>
+              {prevOff?.fullDps !== undefined && prevOff.fullDps > 0 && (
+                <DeltaBadge current={offence.fullDps ?? 0} previous={prevOff.fullDps} />
+              )}
+            </div>
+          ) : (
+            <span className="text-[10px] text-[#6A7165]">未启用</span>
+          )}
+        </div>
+        {(offence.fullDps ?? 0) > 0 && (offence.fullDpsSkills?.length ?? 0) > 0 ? (
+          <div className="mt-1.5 space-y-1">
+            {offence.fullDpsSkills!.slice(0, 6).map((sk, idx) => (
+              <div key={`${sk.name}-${idx}`} className="text-[10px] space-y-0.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[#C8CEC2] truncate">
+                    {formatTerm(sk.nameZhTw || sk.name, termMode)}
+                    {sk.count > 1 && (
+                      <span className="ml-1 text-[#FFB800] font-mono">×{sk.count}</span>
+                    )}
+                  </span>
+                  <span className="text-[#E6E8E3] shrink-0">
+                    {formatNum(sk.totalDps)} ({sk.sharePct.toFixed(1)}%)
+                  </span>
+                </div>
+                <div className="h-1 bg-[#1A1D18] overflow-hidden">
+                  <div
+                    className="h-full bg-[#00E676]"
+                    style={{ width: `${Math.max(3, Math.min(100, sk.sharePct))}%`, opacity: 0.78 }}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="text-[10px] text-[#6A7165] mt-0.5">
+            在左侧技能组点击「总伤」即可合并主力 / 图腾 / 触发技能总伤害
+          </div>
+        )}
+      </div>
+
       {/* 中部详细属性滚动区 */}
       <div className="flex-1 overflow-y-auto p-3 space-y-3.5">
         <section>
@@ -650,6 +699,14 @@ export function StatsPanel({
         </section>
 
         {xml && <DamageAnalysisCard xml={xml} termMode={termMode} />}
+
+        <AnointRankCard
+          xml={xml}
+          calc={calc}
+          termMode={termMode}
+          loading={loading}
+          onMutate={onMutate}
+        />
 
         {hasSkillMechanics && activeSkill && (
           <section>

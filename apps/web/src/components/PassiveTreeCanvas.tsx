@@ -4,6 +4,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Crosshair,
+  Disc,
   Flame,
   Minus,
   Plus,
@@ -40,6 +41,18 @@ import { findShortestPathToNode, pruneDisconnectedNodes } from '../utils/treeGra
 const WS_SHARED_COLOR = '#FFB800';
 const WS1_COLOR = '#FF3B30';
 const WS2_COLOR = '#00E676';
+
+// PoB2 0.26.0 (1_0) 珠宝范围半径（已乘 PassiveTreeJewelDistanceMultiplier = 0.84）
+const JEWEL_RADIUS_PRESETS = [
+  { key: 'small', label: '小', fullLabel: '小范围 (840)', inner: 0, outer: 840, color: '#BB6600' },
+  { key: 'medium', label: '中', fullLabel: '中范围 (966)', inner: 0, outer: 966, color: '#66FFCC' },
+  { key: 'large', label: '大', fullLabel: '大范围 (1092)', inner: 0, outer: 1092, color: '#3B82F6' },
+  { key: 'veryLarge', label: '超大', fullLabel: '超大范围 (1260)', inner: 0, outer: 1260, color: '#C100FF' },
+  { key: 'ringLarge', label: '大环', fullLabel: '受控变形·大环 (1176~1428)', inner: 1176, outer: 1428, color: '#FFCC00' },
+  { key: 'ringVeryLarge', label: '超大环', fullLabel: '受控变形·超大环 (1386~1638)', inner: 1386, outer: 1638, color: '#FF6600' }
+] as const;
+
+type JewelPresetKey = (typeof JEWEL_RADIUS_PRESETS)[number]['key'];
 
 interface PassiveTreeCanvasProps {
   xml?: string;
@@ -151,6 +164,14 @@ export function PassiveTreeCanvas({
   const [heatmapResult, setHeatmapResult] = useState<NodePowerResult | null>(null);
   const [heatmapXml, setHeatmapXml] = useState('');
   const [heatmapError, setHeatmapError] = useState('');
+
+  // 珠宝半径圆环可视化 & 最优孔位排行状态
+  const [showJewelRings, setShowJewelRings] = useState(true);
+  const [jewelRankOpen, setJewelRankOpen] = useState(false);
+  const [jewelRankPreset, setJewelRankPreset] = useState<JewelPresetKey>('large');
+  const [jewelRankOnlyAlloc, setJewelRankOnlyAlloc] = useState(false);
+  const [jewelRankSort, setJewelRankSort] = useState<'allocNotables' | 'allocTotal' | 'totalNotables'>('allocNotables');
+  const [previewSocketId, setPreviewSocketId] = useState<number | null>(null);
 
   // 相机变换：世界坐标 -> 屏幕坐标 = world * scale + offset
   const cameraRef = useRef({ offsetX: 0, offsetY: 0, scale: 0.032 });
@@ -264,6 +285,70 @@ export function PassiveTreeCanvas({
     }
     return map;
   }, [buildState]);
+
+  const activeJewelPreset = useMemo(
+    () => JEWEL_RADIUS_PRESETS.find((p) => p.key === jewelRankPreset) ?? JEWEL_RADIUS_PRESETS[2],
+    [jewelRankPreset]
+  );
+
+  const socketRankList = useMemo(() => {
+    if (!treeMeta) return [];
+    const innerSq = activeJewelPreset.inner * activeJewelPreset.inner;
+    const outerSq = activeJewelPreset.outer * activeJewelPreset.outer;
+    const scorableNodes = treeMeta.nodes.filter(
+      (n) => !n.ascendancyName && !n.isJewelSocket && !n.classesStart?.length
+    );
+    const sockets = treeMeta.nodes.filter((n) => n.isJewelSocket && !n.ascendancyName);
+
+    const rows = sockets
+      .map((sock) => {
+        const isAllocated = allocatedSet.has(sock.id);
+        if (jewelRankOnlyAlloc && !isAllocated) return null;
+        let allocNotables = 0;
+        let allocSmall = 0;
+        let totalNotables = 0;
+        let totalSmall = 0;
+        for (const n of scorableNodes) {
+          const dx = n.x - sock.x;
+          const dy = n.y - sock.y;
+          const d2 = dx * dx + dy * dy;
+          if (d2 < innerSq || d2 > outerSq) continue;
+          const on = allocatedSet.has(n.id);
+          if (n.isNotable || n.isKeystone) {
+            totalNotables += 1;
+            if (on) allocNotables += 1;
+          } else {
+            totalSmall += 1;
+            if (on) allocSmall += 1;
+          }
+        }
+        const jewel = jewelByNodeId.get(sock.id);
+        return {
+          id: sock.id,
+          x: sock.x,
+          y: sock.y,
+          isAllocated,
+          allocNotables,
+          allocSmall,
+          allocTotal: allocNotables + allocSmall,
+          totalNotables,
+          totalAll: totalNotables + totalSmall,
+          jewelName:
+            jewel && jewel.itemId > 0
+              ? jewel.nameZhTw || jewel.name || jewel.baseNameZhTw || jewel.baseName
+              : ''
+        };
+      })
+      .filter((r): r is NonNullable<typeof r> => r !== null);
+
+    rows.sort((a, b) => {
+      const diff = b[jewelRankSort] - a[jewelRankSort];
+      if (diff !== 0) return diff;
+      if (b.allocNotables !== a.allocNotables) return b.allocNotables - a.allocNotables;
+      return b.totalNotables - a.totalNotables;
+    });
+    return rows.slice(0, 15);
+  }, [treeMeta, activeJewelPreset, allocatedSet, jewelRankOnlyAlloc, jewelRankSort, jewelByNodeId]);
 
   const alternateStartSet = useMemo(
     () => new Set(buildState?.tree.alternateStartNodes ?? []),
@@ -549,6 +634,92 @@ export function PassiveTreeCanvas({
 
       const toScreenX = (wx: number) => wx * cam.scale + cam.offsetX;
       const toScreenY = (wy: number) => wy * cam.scale + cam.offsetY;
+
+      const drawJewelCircle = (
+        wx: number,
+        wy: number,
+        innerWorld: number,
+        outerWorld: number,
+        strokeColor: string,
+        fillAlpha: number,
+        dashed = false
+      ) => {
+        if (outerWorld <= 0) return;
+        const sx = toScreenX(wx);
+        const sy = toScreenY(wy);
+        const rOut = outerWorld * cam.scale;
+        const rIn = innerWorld * cam.scale;
+        if (sx + rOut < -20 || sx - rOut > w + 20 || sy + rOut < -20 || sy - rOut > h + 20) {
+          return;
+        }
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(sx, sy, rOut, 0, Math.PI * 2, false);
+        if (rIn > 0.5) {
+          ctx.arc(sx, sy, rIn, 0, Math.PI * 2, true);
+        }
+        ctx.fillStyle = strokeColor;
+        ctx.globalAlpha = fillAlpha;
+        ctx.fill('evenodd');
+
+        ctx.globalAlpha = 0.82;
+        ctx.strokeStyle = strokeColor;
+        ctx.lineWidth = Math.max(1.2, Math.min(2.4, 2 * cam.scale * 25));
+        if (dashed) ctx.setLineDash([6, 4]);
+        ctx.beginPath();
+        ctx.arc(sx, sy, rOut, 0, Math.PI * 2);
+        ctx.stroke();
+        if (rIn > 0.5) {
+          ctx.beginPath();
+          ctx.arc(sx, sy, rIn, 0, Math.PI * 2);
+          ctx.stroke();
+        }
+        ctx.restore();
+      };
+
+      // 0. 珠宝半径圆环叠加层（位于连线与节点之下）
+      if (showJewelRings) {
+        for (const jewel of jewelByNodeId.values()) {
+          if (jewel.itemId <= 0) continue;
+          const sock = nodeById.get(jewel.nodeId);
+          if (sock && (jewel.radiusOuter ?? 0) > 0) {
+            const hex = jewel.radiusColor?.match(/^\^x([0-9A-Fa-f]{6})$/)?.[1];
+            const ringCol = hex ? `#${hex}` : '#38BDF8';
+            drawJewelCircle(
+              sock.x,
+              sock.y,
+              jewel.radiusInner ?? 0,
+              jewel.radiusOuter ?? 0,
+              ringCol,
+              0.08,
+              false
+            );
+          }
+          for (const fk of jewel.fromNothingKeystones ?? []) {
+            const kn = nodeById.get(fk.nodeId);
+            if (kn) {
+              drawJewelCircle(kn.x, kn.y, 0, 840, '#C084FC', 0.09, true);
+            }
+          }
+        }
+      }
+
+      const activePreviewId =
+        previewSocketId ?? (hoveredId !== null && nodeById.get(hoveredId)?.isJewelSocket ? hoveredId : null);
+      if (jewelRankOpen && activePreviewId !== null) {
+        const pSock = nodeById.get(activePreviewId);
+        if (pSock) {
+          drawJewelCircle(
+            pSock.x,
+            pSock.y,
+            activeJewelPreset.inner,
+            activeJewelPreset.outer,
+            activeJewelPreset.color,
+            0.13,
+            true
+          );
+        }
+      }
 
       const pathSet = new Set<number>(hoverPath);
 
@@ -912,6 +1083,10 @@ export function PassiveTreeCanvas({
     hoverValidation.ok,
     brush,
     jewelByNodeId,
+    showJewelRings,
+    jewelRankOpen,
+    previewSocketId,
+    activeJewelPreset,
     buildState?.className,
     treeMeta?.classes,
     termMode,
@@ -1163,6 +1338,22 @@ export function PassiveTreeCanvas({
           <button
             type="button"
             onClick={() => {
+              setJewelRankOpen((v) => !v);
+              if (heatmapOn) setHeatmapOn(false);
+            }}
+            className={`border px-2.5 py-1.5 text-xs flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${
+              jewelRankOpen
+                ? 'bg-[#10202C] border-[#38BDF8] text-[#38BDF8] font-semibold'
+                : 'bg-[#111310] border-[#252922] text-[#8E9587] hover:text-[#38BDF8] hover:border-[#38BDF8]'
+            }`}
+          >
+            <Disc className="w-3.5 h-3.5 shrink-0" />
+            珠宝范围
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
               const sid = rootNodeIds[0];
               const sn = sid ? nodeById.get(sid) : undefined;
               centerOnWorld(sn?.x ?? 0, sn?.y ?? 0, 0.085);
@@ -1319,6 +1510,153 @@ export function PassiveTreeCanvas({
           )}
 
           {heatmapError && <span className="text-[#FF3B30]">{heatmapError}</span>}
+        </div>
+      )}
+
+      {/* 珠宝圆环 & 最优孔位排行面板 */}
+      {jewelRankOpen && (
+        <div className="absolute top-[74px] right-3 z-20 w-[300px] max-w-[calc(100vw-24px)] bg-[#111310]/95 border border-[#38BDF8]/50 p-2.5 text-[11px] space-y-2 shadow-2xl">
+          <div className="flex items-center justify-between gap-2 border-b border-[#252922] pb-1.5">
+            <div className="flex items-center gap-1.5 text-[#38BDF8] font-semibold">
+              <Disc className="w-3.5 h-3.5" />
+              <span>珠宝圆环 &amp; 最优孔位排行</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setJewelRankOpen(false);
+                setPreviewSocketId(null);
+              }}
+              className="text-[#8E9587] hover:text-[#E6E8E3] cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap gap-1">
+            {JEWEL_RADIUS_PRESETS.map((p) => (
+              <button
+                key={p.key}
+                type="button"
+                onClick={() => setJewelRankPreset(p.key)}
+                title={p.fullLabel}
+                className={`px-1.5 py-0.5 text-[10px] border cursor-pointer ${
+                  jewelRankPreset === p.key
+                    ? 'bg-[#38BDF8] text-[#0B0C0A] border-[#38BDF8] font-semibold'
+                    : 'bg-[#0B0C0A] text-[#8E9587] border-[#252922] hover:text-[#E6E8E3]'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between gap-1 text-[10px]">
+            <div className="flex border border-[#252922] bg-[#0B0C0A]">
+              {(
+                [
+                  { k: 'allocNotables', label: '已点核心' },
+                  { k: 'allocTotal', label: '已点总数' },
+                  { k: 'totalNotables', label: '全核心' }
+                ] as const
+              ).map((s, idx) => (
+                <button
+                  key={s.k}
+                  type="button"
+                  onClick={() => setJewelRankSort(s.k)}
+                  className={`px-1.5 py-0.5 cursor-pointer ${
+                    idx > 0 ? 'border-l border-[#252922]' : ''
+                  } ${
+                    jewelRankSort === s.k
+                      ? 'bg-[#FFB800] text-[#0B0C0A] font-semibold'
+                      : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                  }`}
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setJewelRankOnlyAlloc((v) => !v)}
+              className={`px-1.5 py-0.5 border cursor-pointer ${
+                jewelRankOnlyAlloc
+                  ? 'border-[#00E676] text-[#00E676] bg-[#122016]'
+                  : 'border-[#252922] text-[#8E9587] hover:text-[#E6E8E3]'
+              }`}
+            >
+              仅已点孔
+            </button>
+          </div>
+
+          <label className="flex items-center justify-between text-[10px] text-[#8E9587] cursor-pointer">
+            <span>画布显示已镶嵌珠宝范围圆环</span>
+            <input
+              type="checkbox"
+              checked={showJewelRings}
+              onChange={(e) => setShowJewelRings(e.target.checked)}
+              className="accent-[#38BDF8]"
+            />
+          </label>
+
+          <div className="max-h-[230px] overflow-y-auto space-y-1 pr-0.5">
+            {socketRankList.map((row, idx) => (
+              <div
+                key={row.id}
+                onMouseEnter={() => setPreviewSocketId(row.id)}
+                onMouseLeave={() => setPreviewSocketId((cur) => (cur === row.id ? null : cur))}
+                onClick={() => {
+                  setPreviewSocketId(row.id);
+                  centerOnWorld(row.x, row.y, Math.max(cameraRef.current.scale, 0.095));
+                }}
+                className={`p-1.5 border cursor-pointer flex items-center justify-between gap-2 ${
+                  previewSocketId === row.id
+                    ? 'bg-[#132230] border-[#38BDF8]'
+                    : 'bg-[#0E100D] border-[#252922] hover:border-[#363C31]'
+                }`}
+              >
+                <div className="min-w-0">
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-[10px] font-mono text-[#8E9587]">#{idx + 1}</span>
+                    <span
+                      className={`px-1 text-[9px] border ${
+                        row.isAllocated
+                          ? 'border-[#00E676]/50 bg-[#122016] text-[#00E676]'
+                          : 'border-[#363C31] bg-[#171A15] text-[#8E9587]'
+                      }`}
+                    >
+                      {row.isAllocated ? '已点' : '未点'}
+                    </span>
+                    <span className="text-[10px] text-[#E6E8E3] truncate">
+                      已点核心 <strong className="text-[#FFB800]">{row.allocNotables}</strong> / 总{' '}
+                      {row.totalNotables}
+                    </span>
+                  </div>
+                  <div className="text-[9px] text-[#8E9587] truncate mt-0.5">
+                    已点小点 {row.allocSmall} · 全节点 {row.totalAll}
+                    {row.jewelName ? ` · [${formatTerm(row.jewelName, termMode)}]` : ''}
+                  </div>
+                </div>
+
+                {row.isAllocated && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      onOpenJewelSocket(row.id);
+                    }}
+                    className="px-1.5 py-0.5 text-[10px] border border-[#FFB800]/60 text-[#FFB800] hover:bg-[#FFB800] hover:text-[#0B0C0A] shrink-0 cursor-pointer"
+                  >
+                    插槽
+                  </button>
+                )}
+              </div>
+            ))}
+            {socketRankList.length === 0 && (
+              <div className="text-center py-2 text-[#8E9587]">当前过滤下无可用珠宝孔</div>
+            )}
+          </div>
         </div>
       )}
 

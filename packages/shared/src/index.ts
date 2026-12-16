@@ -89,6 +89,18 @@ export interface ParsedItemResult {
   isJewel?: boolean;
 }
 
+export interface FullDpsSkillEntry {
+  name: string;
+  nameZhTw?: string;
+  dps: number;
+  count: number;
+  totalDps: number;
+  sharePct: number;
+  trigger?: string;
+  skillPart?: string;
+  source?: string;
+}
+
 export interface OffenceStats {
   totalDps: number;
   combinedDps: number;
@@ -106,6 +118,9 @@ export interface OffenceStats {
   totalDotDps: number;
   manaCost?: number;
   manaPerSecondCost?: number;
+  fullDps?: number;
+  fullDotDps?: number;
+  fullDpsSkills?: FullDpsSkillEntry[];
 }
 
 export interface DefenceStats {
@@ -250,6 +265,8 @@ export interface SkillGroupState {
   weaponSetLocked?: boolean;
   weaponSetForcedBoth?: boolean;
   activeWeaponSet?: 1 | 2;
+  includeInFullDPS?: boolean;
+  groupCount?: number;
   gems: GemState[];
   activeSkills?: ActiveSkillCalcDetails[];
 }
@@ -337,6 +354,12 @@ export interface SocketedJewelState {
   raw: string;
   icon?: string;
   mods: ItemModLine[];
+  radiusIndex?: number;
+  radiusInner?: number;
+  radiusOuter?: number;
+  radiusLabel?: string;
+  radiusColor?: string;
+  fromNothingKeystones?: Array<{ nodeId: number; name: string }>;
 }
 
 export interface UniqueJewelTemplate {
@@ -420,6 +443,35 @@ export interface NodePowerResult {
   nodes: NodePowerItem[];
 }
 
+export interface AnointRankItem {
+  id: number;
+  name: string;
+  nameZhTw?: string;
+  dpsDelta: number;
+  dpsDeltaPct: number;
+  ehpDelta: number;
+  ehpDeltaPct: number;
+  lifeDelta: number;
+  esDelta: number;
+  stats: string[];
+  statsZhTw?: string[];
+  recipe?: string[];
+  recipeZhTw?: string[];
+}
+
+export interface AnointRankResult {
+  ok: boolean;
+  error?: string;
+  durationMs: number;
+  baseDps: number;
+  baseEhp: number;
+  currentAnointName?: string;
+  currentAnointNameZhTw?: string;
+  evaluatedCount: number;
+  byDps: AnointRankItem[];
+  byEhp: AnointRankItem[];
+}
+
 export interface DamageTypeMultiplierStage {
   type: 'Physical' | 'Fire' | 'Cold' | 'Lightning' | 'Chaos';
   baseMin: number;
@@ -499,6 +551,7 @@ export interface BuildState {
   mainSocketGroup: number;
   activeWeaponSet?: 1 | 2;
   useSecondWeaponSet?: boolean;
+  currentAnointName?: string;
   config?: BuildConfigState;
   tree: {
     nodes: number[];
@@ -521,6 +574,8 @@ export interface BuildMutations {
   mainSocketGroup?: number;
   mainActiveSkill?: { groupIndex: number; activeIndex: number };
   setSkillWeaponSet?: { groupIndex: number; set1: boolean; set2: boolean };
+  setSkillFullDps?: { groupIndex: number; includeInFullDPS?: boolean; groupCount?: number };
+  anointAmulet?: { notableName: string | null };
   activeWeaponSet?: 1 | 2;
   config?: Partial<BuildConfigState>;
   tree?: {
@@ -647,6 +702,8 @@ export interface TreeNodeView {
   startAttributeLabelZhTw?: string;
   options?: Record<string, TreeNodeOptionView>;
   stats: TreeStatLine[];
+  recipe?: string[];
+  recipeZhTw?: string[];
   neighbors: number[];
 }
 

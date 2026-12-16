@@ -5,7 +5,17 @@
 
 ---
 
-## 一、版本演进时间线（v0.1 → v0.5.0）
+## 一、版本演进时间线（v0.1 → v0.6.0）
+
+### v0.6.0 · M2 硬核配装深度分析（珠宝圆环排行 + 项链涂油 Top 15 + Full DPS）（2026-12-16）
+- **珠宝半径圆环可视化与全树最优孔位排行**
+  - [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 导出已镶嵌珠宝的 `radiusIndex / radiusInner / radiusOuter / radiusColor` 及 `From Nothing` 目标 Keystone ID。
+  - [PassiveTreeCanvas.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/PassiveTreeCanvas.tsx) 新增「珠宝范围」控制面板与画布圆环渲染（含 `Controlled Metamorphosis` 双环镂空与 `From Nothing` 孤岛中心圆环），并实时按 6 档半径遍历全树 66 个珠宝孔排序展示已点核心/总数。
+- **项链涂油（蒸馏情绪）Top 15 排行与一键试涂**
+  - [treeLoader.ts](file:///D:/projects/poe2-planner/apps/server/src/treeLoader.ts) 接入 `0_5` 涂油配方兜底（匹配 `807` 颗 `1_0` 核心天赋）与 13 种蒸馏情绪繁中译名。
+  - [HeadlessBridge.lua](file:///D:/projects/poe2-planner/packages/pob-worker/lua/HeadlessBridge.lua) 新增 `anoint_power` 全树核心批算与 `anointAmulet` 突变，[apps/server/src/index.ts](file:///D:/projects/poe2-planner/apps/server/src/index.ts) 新增 `POST /api/calc/anoints`，前端新建 [AnointRankCard.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/AnointRankCard.tsx) 支持按 DPS/EHP 排行、搜配方与一键试涂对比。
+- **多技能合并总输出（`Full DPS`）**
+  - 打通 PoB2 `out.FullDPS / out.SkillDPS` 与 `includeInFullDPS / groupCount`（`setSkillFullDps`），在 [LeftPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/LeftPanel.tsx) 新增技能组「总伤」开关与 `×N` 实例步进器，并在 [StatsPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/StatsPanel.tsx) 展示合并总伤及各技能百分比构成条。
 
 ### v0.5.0 · 移除 GGG OAuth + M0 稳定性护栏 + M1 五维一击线体检与短链分享（2026-12-16）
 - **移除 GGG OAuth 申请与在线绑定模块**

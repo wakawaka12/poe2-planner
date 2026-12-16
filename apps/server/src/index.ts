@@ -29,6 +29,7 @@ import {
 } from '@poe2-planner/i18n-bridge';
 import { PobWorkerPool } from '@poe2-planner/pob-worker';
 import type {
+  AnointRankItem,
   BuildHistorySource,
   BuildMutations,
   CalcResult,
@@ -236,12 +237,33 @@ function resolveGemDisplayMeta(
   return { name: translateNameEnToZhTw(trimmed, dict) };
 }
 
+const FULL_DPS_AGG_ZH_TW: Record<string, string> = {
+  'Best Ignite DPS': '最高點燃 DPS',
+  'Best Bleed DPS': '最高流血 DPS',
+  'Best Poison DPS': '最高中毒 DPS',
+  'Best Burning Ground DPS': '最高燃燒地面 DPS',
+  'Best Caustic Ground DPS': '最高腐蝕地面 DPS',
+  'Best Corr. Blood DPS': '最高腐化之血 DPS',
+  'Full Impale DPS': '穿刺總 DPS',
+  'Full Decay DPS': '腐朽總 DPS',
+  'Full DoT DPS': '綜合持續傷害 DPS',
+  'Full Culling DPS': '斬殺等效 DPS'
+};
+
 function enrichCalcResult(res: CalcResult, dict: DictionaryIndex): CalcResult {
   if (res.buildInfo?.mainSkillName) {
     res.buildInfo.mainSkillNameZhTw = resolveGemDisplayMeta(
       res.buildInfo.mainSkillName,
       dict
     ).name;
+  }
+  if (Array.isArray(res.offence?.fullDpsSkills)) {
+    for (const sk of res.offence.fullDpsSkills) {
+      if (sk.name) {
+        sk.nameZhTw =
+          FULL_DPS_AGG_ZH_TW[sk.name] ?? resolveGemDisplayMeta(sk.name, dict).name;
+      }
+    }
   }
   if (!res.state) return res;
   res.state.classNameZhTw = CLASS_ZH_TW[res.state.className] ?? res.state.className;
@@ -802,6 +824,13 @@ async function main() {
     }
   );
 
+  const treeNodeById = new Map(treeMeta.nodes.map((n) => [n.id, n]));
+  const treeNotableByNameLower = new Map(
+    treeMeta.nodes
+      .filter((n) => n.isNotable && n.name)
+      .map((n) => [n.name.toLowerCase(), n])
+  );
+
   app.post<{ Body: { xml?: string; maxDist?: number } }>(
     '/api/calc/node-power',
     async (req, reply) => {
@@ -813,6 +842,42 @@ async function main() {
       return pobPool.computeNodePower(xml, maxDist);
     }
   );
+
+  app.post<{ Body: { xml?: string } }>('/api/calc/anoints', async (req, reply) => {
+    const xml = req.body?.xml;
+    if (!xml) {
+      return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
+    }
+    const raw = await pobPool.computeAnointPower(xml);
+    if (!raw.ok) return raw;
+
+    const enrichAnointList = (list: AnointRankItem[]): AnointRankItem[] =>
+      list.map((item) => {
+        const node = treeNodeById.get(item.id);
+        return {
+          ...item,
+          nameZhTw: node?.nameZhTw || translateNameEnToZhTw(item.name, dictIndex),
+          statsZhTw:
+            node?.stats.map((s) => s.zhTw) ??
+            item.stats.map((line) => translateSkillLineEnToZhTw(line, dictIndex).text),
+          recipe: node?.recipe,
+          recipeZhTw: node?.recipeZhTw
+        };
+      });
+
+    const curNode = raw.currentAnointName
+      ? treeNotableByNameLower.get(raw.currentAnointName.toLowerCase())
+      : undefined;
+
+    return {
+      ...raw,
+      currentAnointNameZhTw: raw.currentAnointName
+        ? curNode?.nameZhTw || translateNameEnToZhTw(raw.currentAnointName, dictIndex)
+        : undefined,
+      byDps: enrichAnointList(raw.byDps),
+      byEhp: enrichAnointList(raw.byEhp)
+    };
+  });
 
   app.post<{ Body: { xml?: string } }>('/api/calc/analysis', async (req, reply) => {
     const xml = req.body?.xml;
