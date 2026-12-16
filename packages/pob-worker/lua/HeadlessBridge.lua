@@ -512,6 +512,27 @@ local function max_hit_num(v)
   return 0
 end
 
+local function eval_node_summary(calcFunc, node, cache, counterRef)
+  local entry = cache[node.modKey]
+  if not entry then
+    local out = calcFunc({ addNodes = { [node] = true } }, false)
+    local nd = num(out.CombinedDPS)
+    if nd <= 0 then nd = num(out.TotalDPS) end
+    entry = {
+      dps = nd,
+      ehp = num(out.TotalEHP),
+      life = num(out.Life),
+      es = num(out.EnergyShield),
+    }
+    cache[node.modKey] = entry
+    counterRef.count = counterRef.count + 1
+    if counterRef.count % 25 == 0 then
+      collectgarbage("collect")
+    end
+  end
+  return entry
+end
+
 local function json_array(tbl)
   setmetatable(tbl, { __jsontype = "array" })
   return tbl
@@ -1624,21 +1645,16 @@ while true do
         local granted = (build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.grantedPassives) or {}
         local curAsc = build.spec and build.spec.curAscendClassName
         local cache = {}
+        local evalCounter = { count = 0 }
         local evaluated = 0
         local list = {}
         for nodeId, node in pairs(build.spec.nodes) do
           local dist = tonumber(node.pathDist) or 1000
           if type(nodeId) == "number" and not node.alloc and node.modKey ~= "" and not granted[nodeId] and dist >= 1 and dist <= maxDist and (not node.ascendancyName or node.ascendancyName == curAsc) then
             evaluated = evaluated + 1
-            if not cache[node.modKey] then
-              cache[node.modKey] = calcFunc({ addNodes = { [node] = true } }, false)
-            end
-            local out = cache[node.modKey]
-            local nextDps = num(out.CombinedDPS)
-            if nextDps <= 0 then nextDps = num(out.TotalDPS) end
-            local nextEhp = num(out.TotalEHP)
-            local dpsDelta = nextDps - baseDps
-            local ehpDelta = nextEhp - baseEhp
+            local entry = eval_node_summary(calcFunc, node, cache, evalCounter)
+            local dpsDelta = entry.dps - baseDps
+            local ehpDelta = entry.ehp - baseEhp
             local dpsPct = baseDps > 0 and (dpsDelta / baseDps * 100) or 0
             local ehpPct = baseEhp > 0 and (ehpDelta / baseEhp * 100) or 0
             if math.abs(dpsPct) >= 0.05 or math.abs(ehpPct) >= 0.05 then
@@ -1651,12 +1667,14 @@ while true do
                 ehpDeltaPct = ehpPct,
                 dpsPerPointPct = dpsPct / dist,
                 ehpPerPointPct = ehpPct / dist,
-                lifeDelta = num(out.Life) - baseLife,
-                esDelta = num(out.EnergyShield) - baseEs,
+                lifeDelta = entry.life - baseLife,
+                esDelta = entry.es - baseEs,
               })
             end
           end
         end
+        cache = nil
+        collectgarbage("collect")
         table.sort(list, function(a, b) return a.dpsDeltaPct > b.dpsDeltaPct end)
         payload = {
           maxDist = maxDist,
@@ -1704,20 +1722,17 @@ while true do
         local baseEs = num(calcBase.EnergyShield)
         local granted = (build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.grantedPassives) or {}
         local cache = {}
+        local evalCounter = { count = 0 }
+        local startedClock = os.clock()
+        local maxSec = 14
         local evaluated = 0
         local allEntries = {}
         for nodeId, node in pairs(build.spec.nodes) do
           if type(nodeId) == "number" and node.type == "Notable" and not node.ascendancyName and not node.alloc and not granted[nodeId] and node.modKey ~= "" and type(node.dn) == "string" and node.dn ~= "" then
             evaluated = evaluated + 1
-            if not cache[node.modKey] then
-              cache[node.modKey] = calcFunc({ addNodes = { [node] = true } }, false)
-            end
-            local out = cache[node.modKey]
-            local nextDps = num(out.CombinedDPS)
-            if nextDps <= 0 then nextDps = num(out.TotalDPS) end
-            local nextEhp = num(out.TotalEHP)
-            local dpsDelta = nextDps - baseDps
-            local ehpDelta = nextEhp - baseEhp
+            local entry = eval_node_summary(calcFunc, node, cache, evalCounter)
+            local dpsDelta = entry.dps - baseDps
+            local ehpDelta = entry.ehp - baseEhp
             local dpsPct = baseDps > 0 and (dpsDelta / baseDps * 100) or 0
             local ehpPct = baseEhp > 0 and (ehpDelta / baseEhp * 100) or 0
             if dpsPct > 0.01 or ehpPct > 0.01 then
@@ -1728,13 +1743,18 @@ while true do
                 dpsDeltaPct = dpsPct,
                 ehpDelta = ehpDelta,
                 ehpDeltaPct = ehpPct,
-                lifeDelta = num(out.Life) - baseLife,
-                esDelta = num(out.EnergyShield) - baseEs,
+                lifeDelta = entry.life - baseLife,
+                esDelta = entry.es - baseEs,
                 stats = json_array(node.sd or {}),
               })
             end
+            if evaluated % 10 == 0 and (os.clock() - startedClock) >= maxSec then
+              break
+            end
           end
         end
+        cache = nil
+        collectgarbage("collect")
 
         local byDpsAll = {}
         local byEhpAll = {}

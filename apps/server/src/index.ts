@@ -30,6 +30,7 @@ import {
 import { PobWorkerPool } from '@poe2-planner/pob-worker';
 import type {
   AnointRankItem,
+  AnointRankResult,
   BuildHistorySource,
   BuildMutations,
   CalcResult,
@@ -843,40 +844,68 @@ async function main() {
     }
   );
 
+  const anointResultCache = new Map<string, AnointRankResult>();
+  const anointInFlight = new Map<string, Promise<AnointRankResult>>();
+
   app.post<{ Body: { xml?: string } }>('/api/calc/anoints', async (req, reply) => {
     const xml = req.body?.xml;
     if (!xml) {
       return reply.status(400).send({ ok: false, error: '缺少构筑 XML' });
     }
-    const raw = await pobPool.computeAnointPower(xml);
-    if (!raw.ok) return raw;
+    const cacheKey = createHash('sha256').update(xml).digest('hex');
+    const cached = anointResultCache.get(cacheKey);
+    if (cached) {
+      anointResultCache.delete(cacheKey);
+      anointResultCache.set(cacheKey, cached);
+      return { ...cached, durationMs: 1 };
+    }
 
-    const enrichAnointList = (list: AnointRankItem[]): AnointRankItem[] =>
-      list.map((item) => {
-        const node = treeNodeById.get(item.id);
-        return {
-          ...item,
-          nameZhTw: node?.nameZhTw || translateNameEnToZhTw(item.name, dictIndex),
-          statsZhTw:
-            node?.stats.map((s) => s.zhTw) ??
-            item.stats.map((line) => translateSkillLineEnToZhTw(line, dictIndex).text),
-          recipe: node?.recipe,
-          recipeZhTw: node?.recipeZhTw
+    let task = anointInFlight.get(cacheKey);
+    if (!task) {
+      task = (async () => {
+        const raw = await pobPool.computeAnointPower(xml);
+        if (!raw.ok) return raw;
+
+        const enrichAnointList = (list: AnointRankItem[]): AnointRankItem[] =>
+          list.map((item) => {
+            const node = treeNodeById.get(item.id);
+            return {
+              ...item,
+              nameZhTw: node?.nameZhTw || translateNameEnToZhTw(item.name, dictIndex),
+              statsZhTw:
+                node?.stats.map((s) => s.zhTw) ??
+                item.stats.map((line) => translateSkillLineEnToZhTw(line, dictIndex).text),
+              recipe: node?.recipe,
+              recipeZhTw: node?.recipeZhTw
+            };
+          });
+
+        const curNode = raw.currentAnointName
+          ? treeNotableByNameLower.get(raw.currentAnointName.toLowerCase())
+          : undefined;
+
+        const result: AnointRankResult = {
+          ...raw,
+          currentAnointNameZhTw: raw.currentAnointName
+            ? curNode?.nameZhTw || translateNameEnToZhTw(raw.currentAnointName, dictIndex)
+            : undefined,
+          byDps: enrichAnointList(raw.byDps),
+          byEhp: enrichAnointList(raw.byEhp)
         };
+        anointResultCache.set(cacheKey, result);
+        if (anointResultCache.size > 20) {
+          const oldest = anointResultCache.keys().next().value;
+          if (oldest) anointResultCache.delete(oldest);
+        }
+        return result;
+      })();
+      anointInFlight.set(cacheKey, task);
+      task.finally(() => {
+        anointInFlight.delete(cacheKey);
       });
+    }
 
-    const curNode = raw.currentAnointName
-      ? treeNotableByNameLower.get(raw.currentAnointName.toLowerCase())
-      : undefined;
-
-    return {
-      ...raw,
-      currentAnointNameZhTw: raw.currentAnointName
-        ? curNode?.nameZhTw || translateNameEnToZhTw(raw.currentAnointName, dictIndex)
-        : undefined,
-      byDps: enrichAnointList(raw.byDps),
-      byEhp: enrichAnointList(raw.byEhp)
-    };
+    return task;
   });
 
   app.post<{ Body: { xml?: string } }>('/api/calc/analysis', async (req, reply) => {
