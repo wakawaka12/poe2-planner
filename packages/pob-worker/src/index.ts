@@ -101,7 +101,10 @@ export class PobWorkerPool {
       const env = {
         ...process.env,
         LUA_PATH: '../runtime/lua/?.lua;../runtime/lua/?/init.lua;?.lua;;',
-        LUA_CPATH: '../runtime/?.dll;?.dll;;',
+        LUA_CPATH:
+          process.platform === 'win32'
+            ? '../runtime/?.dll;?.dll;;'
+            : '../runtime/?.so;?.so;/usr/local/lib/lua/5.1/?.so;/usr/lib64/lua/5.1/?.so;;',
         PATH: `${this.pobRuntimeDir}${process.platform === 'win32' ? ';' : ':'}${process.env.PATH ?? ''}`
       };
 
