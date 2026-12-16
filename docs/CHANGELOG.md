@@ -5,7 +5,19 @@
 
 ---
 
-## 一、版本演进时间线（v0.1 → v0.4.2）
+## 一、版本演进时间线（v0.1 → v0.4.3）
+
+### v0.4.3 · PoE2 1.0（Conquerors of Wraeclast）全量数据升级（2026-12-16）
+- **升级上游计算内核与词典数据集**
+  - `PathOfBuilding-PoE2` 升级至 `0.26.0`（commit `3d6df1a`，新增 `TreeData/1_0`）；`poe2-build-forge` 升级至 `data-refresh`（`689b38b`）并修复 [scripts/bootstrap.ps1](file:///D:/projects/poe2-planner/scripts/bootstrap.ps1) 拉取非默认分支的逻辑。
+  - 重新同步最新版 `Exiled-Exchange-2`（`dc2a099`）+ `poe-ninja-pob-zh`（`570f2e7`）繁中词典：`stats` `2,431 → 2,862`、`items` `4,063 → 4,535`、`poe2Names` `10,435 → 11,705`、`poe2Descriptions` `20,231 → 21,928`、`poe2CsdTemplates` `28,239 → 30,649`、`trade2EnStats` `8,317 → 9,423`。
+- **切换至 PoE2 `1_0` 天赋树与图集重建**
+  - 由 LuaJIT 从 `TreeData/1_0/tree.lua` 导出 [data/assets/tree-1_0.json](file:///D:/projects/poe2-planner/data/assets/tree-1_0.json)（共 `5,422` 原始节点），[treeLoader.ts](file:///D:/projects/poe2-planner/apps/server/src/treeLoader.ts)、[apps/server/src/index.ts](file:///D:/projects/poe2-planner/apps/server/src/index.ts) 与 [packages/build-converter/src/index.ts](file:///D:/projects/poe2-planner/packages/build-converter/src/index.ts) 统一切至 `treeVersion="1_0"`；半径珠宝倍率由 `1.2` 同步为 PoB2 `0.26.0` 的 `0.84`。
+  - [packages/i18n-bridge/src/index.ts](file:///D:/projects/poe2-planner/packages/i18n-bridge/src/index.ts) 新增 1.0 职业与升华：`決鬥者`（`萬兵之主` / `斷罪驍騎`）与 `暗影刺客`（`刺客` / `潛伏者`），并保留旧译名 `拋法者 → Spellslinger` 兼容 1.0 改名 `法術回音`。
+  - 重写 [scripts/build-tree-sprites.ts](file:///D:/projects/poe2-planner/scripts/build-tree-sprites.ts) 适配 `1_0/skills.webp` + `spriteCoords`（663 图标），生成双态图集（`activeWebp=710.1 KB`、`disabledWebp=362.8 KB`）。
+- **兼容 PoB2 `0.26.0` `Data/Bases/*.lua` 与 Lineage 血脉辅助**
+  - 修复 [itemModPoolLoader.ts](file:///D:/projects/poe2-planner/apps/server/src/itemModPoolLoader.ts)、[uniqueItemLoader.ts](file:///D:/projects/poe2-planner/apps/server/src/uniqueItemLoader.ts) 与 [check-equipment-i18n.ts](file:///D:/projects/poe2-planner/scripts/check-equipment-i18n.ts) 读取新键 `itemBases["Metadata/Items/..."]` 下的真实 `name` 字段，同时恢复 16 种可见 Jewel 基底加载（当前全量基底 `1,547` 件、原生词缀 `2,035` 条）。
+  - 优化 [LeftPanel.tsx](file:///D:/projects/poe2-planner/apps/web/src/components/LeftPanel.tsx) 对 `Tier 0` 血脉辅助（如 `Frantic Rapid Attacks`）的家族排序与标签显示。
 
 ### v0.4.2 · 游戏内 Ctrl+Alt+C 高级词缀装备粘贴解析修复（2026-12-02）
 - **支持繁简中 `Ctrl+Alt+C` 高级说明格式与区间数值粘贴**

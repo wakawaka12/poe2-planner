@@ -412,13 +412,15 @@ function parseItemBasesFromFile(
   let match: RegExpExecArray | null;
 
   while ((match = headerRe.exec(raw)) !== null) {
-    const name = unescapeLuaString(match[1]);
+    const rawKey = unescapeLuaString(match[1]);
     const openIdx = raw.indexOf('{', match.index);
     const closeIdx = findMatchingBraceEnd(raw, openIdx);
     if (openIdx === -1 || closeIdx === -1) continue;
 
     const block = raw.slice(openIdx, closeIdx + 1);
     headerRe.lastIndex = closeIdx + 1;
+    // PoB2 0.26.0 将 itemBases 表键改为 Metadata/Items/...，显示基底名存放在字段 name 中
+    const name = parseStringField(block, 'name') ?? rawKey;
 
     if (/(?:^|[,{\s])hidden\s*=\s*true\b/m.test(block)) {
       continue;
@@ -496,9 +498,9 @@ function parseItemBasesFromFile(
         (weaponSummary.physicalMin || weaponSummary.physicalMax || weaponSummary.attackRate)
     );
 
-    // 跳过活动荣誉专属（demigods）以及无属性无隐性的空占位基底（如占位 "Ring"）
+    // 跳过活动荣誉专属（demigods）以及无属性无隐性的空占位基底（如占位 "Ring"），保留所有可见 Jewel
     if (tags.includes('demigods')) continue;
-    if (!implicit && !hasArmourStats && !hasWeaponStats && !(req && req.level)) {
+    if (type !== 'Jewel' && !implicit && !hasArmourStats && !hasWeaponStats && !(req && req.level)) {
       continue;
     }
 

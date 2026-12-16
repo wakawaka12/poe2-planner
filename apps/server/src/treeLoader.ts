@@ -66,7 +66,8 @@ export async function loadTreeMeta(
   repoRoot: string,
   dictIndex: DictionaryIndex
 ): Promise<TreeMetaResponse> {
-  const treePath = join(
+  const tree10Path = join(repoRoot, 'data', 'assets', 'tree-1_0.json');
+  const tree05Path = join(
     repoRoot,
     'vendor',
     'PathOfBuilding-PoE2',
@@ -75,6 +76,12 @@ export async function loadTreeMeta(
     '0_5',
     'tree.json'
   );
+  let treePath = tree10Path;
+  try {
+    await access(tree10Path);
+  } catch {
+    treePath = tree05Path;
+  }
   const raw = JSON.parse(await readFile(treePath, 'utf8')) as RawTreeJson;
   const { orbitRadii, orbitAnglesByOrbit } = raw.constants;
 
@@ -262,7 +269,7 @@ export async function loadTreeMeta(
   }
 
   return {
-    version: '0_5',
+    version: '1_0',
     bounds: { minX, maxX, minY, maxY },
     ...(spriteIndex
       ? {

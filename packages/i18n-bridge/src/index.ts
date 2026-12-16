@@ -814,9 +814,17 @@ function lookupItemEn(nameZhTw: string, index: DictionaryIndex): ItemEntry | und
   );
 }
 
+const LEGACY_ZH_NAME_ALIASES: Record<string, string> = {
+  拋法者: 'Spellslinger',
+  抛法者: 'Spellslinger'
+};
+
 function lookupNameEn(nameZh: string, index: DictionaryIndex): string | undefined {
   const trimmed = nameZh.trim();
   if (!trimmed) return undefined;
+
+  const legacyHit = LEGACY_ZH_NAME_ALIASES[trimmed];
+  if (legacyHit) return legacyHit;
 
   const directItem = lookupItemEn(trimmed, index);
   if (directItem?.refName) return directItem.refName;
@@ -1491,6 +1499,8 @@ export function parseZhTwItem(rawText: string, index: DictionaryIndex): ParsedIt
 export const CLASS_ZH_TW: Record<string, string> = {
   Ranger: '遊俠',
   Huntress: '女獵手',
+  Duelist: '決鬥者',
+  Shadow: '暗影刺客',
   Warrior: '戰士',
   Mercenary: '傭兵',
   Druid: '德魯伊',
@@ -1506,6 +1516,10 @@ export const ASCENDANCY_ZH_TW: Record<string, string> = {
   Amazon: '亞馬遜',
   'Spirit Walker': '靈行者',
   Ritualist: '儀式師',
+  'Master at Arms': '萬兵之主',
+  Knight: '斷罪驍騎',
+  Assassin: '刺客',
+  Infiltrator: '潛伏者',
   Titan: '泰坦',
   Warbringer: '戰爭使者',
   'Smith of Kitava': '奇塔弗的鐵匠',

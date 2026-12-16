@@ -1,4 +1,4 @@
-# 拉取第三方源码到 vendor/，锁定到本仓库验证过的 commit。
+﻿# 拉取第三方源码到 vendor/，锁定到本仓库验证过的 commit。
 # 用法：pwsh -File scripts/bootstrap.ps1
 $ErrorActionPreference = 'Stop'
 
@@ -9,13 +9,13 @@ $deps = @(
   @{
     Name   = 'PathOfBuilding-PoE2'
     Url    = 'https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git'
-    Commit = '601768bd105869618c3d6581b883e5d7aeec91b2'
+    Commit = '3d6df1a6600976d50131baa5698e606f31e51db5'
     Note   = 'PoB2 计算内核 / 天赋树 / 基础物品'
   },
   @{
     Name   = 'poe2-build-forge'
     Url    = 'https://github.com/chesler410/poe2-build-forge.git'
-    Commit = '959f1f632ca705c52a40ada22d410221c7d787b3'
+    Commit = '689b38b714d91d89f4b73ff818b14d047ffd78c8'
     Note   = '官方 .build 文件映射与 schema 校验'
   }
 )
@@ -26,7 +26,7 @@ foreach ($dep in $deps) {
   $dest = Join-Path $root ('vendor/' + $dep.Name)
   if (Test-Path (Join-Path $dest '.git')) {
     Write-Host "[bootstrap] $($dep.Name) 已存在，切换到 $($dep.Commit)"
-    git -C $dest fetch --all --tags
+    git -C $dest fetch origin +refs/heads/*:refs/remotes/origin/* --tags
   } else {
     Write-Host "[bootstrap] 克隆 $($dep.Name) <- $($dep.Url)"
     git clone $dep.Url $dest

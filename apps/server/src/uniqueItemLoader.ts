@@ -16,9 +16,11 @@ async function loadTwoHandedBaseSet(repoRoot: string): Promise<Set<string>> {
       const raw = await readFile(join(basesDir, file), 'utf8');
       const blocks = raw.split(/itemBases\["([^"]+)"\]\s*=\s*\{/);
       for (let i = 1; i < blocks.length; i += 2) {
-        const baseName = blocks[i];
+        const rawKey = blocks[i];
         const body = blocks[i + 1] ?? '';
         const head = body.slice(0, body.indexOf('\n}') + 2 || 500);
+        const nameMatch = head.match(/\bname\s*=\s*"([^"]+)"/);
+        const baseName = nameMatch ? nameMatch[1] : rawKey;
         if (head.includes('socketLimit = 4') || head.includes('Two Hand')) {
           twoHanded.add(baseName);
         }

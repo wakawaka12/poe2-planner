@@ -26,15 +26,7 @@ const FORGE_DATA_DIR = join(
   'data',
   'pruned'
 );
-const POB_TREE_JSON_PATH = join(
-  REPO_ROOT,
-  'vendor',
-  'PathOfBuilding-PoE2',
-  'src',
-  'TreeData',
-  '0_5',
-  'tree.json'
-);
+const POB_TREE_JSON_PATH = join(REPO_ROOT, 'data', 'assets', 'tree-1_0.json');
 const POB_GEMS_LUA_PATH = join(
   REPO_ROOT,
   'vendor',
@@ -101,7 +93,7 @@ interface TreeClassLookupEntry {
   >;
 }
 
-const JEWEL_DISTANCE_MULTIPLIER = 1.2;
+const JEWEL_DISTANCE_MULTIPLIER = 0.84;
 const FROM_NOTHING_OUTER_SQ = (1000 * JEWEL_DISTANCE_MULTIPLIER) ** 2;
 
 const METAMORPHOSIS_RINGS: Array<{ label: string; innerSq: number; outerSq: number }> = [
@@ -1666,7 +1658,7 @@ export function convertBuildFileToPobXml(
     ascendClassName
   )}" characterLevelAutoMode="false" mainSocketGroup="${mainSocketGroup}" viewMode="TREE"/>
   <Tree activeSpec="1">
-    <Spec title="Imported .build" treeVersion="0_5" classId="${classId}" classInternalId="${classId}" ascendClassId="${ascendClassId}"${ascInternalAttr} nodes="${nodesStr}">
+    <Spec title="Imported .build" treeVersion="1_0" classId="${classId}" classInternalId="${classId}" ascendClassId="${ascendClassId}"${ascInternalAttr} nodes="${nodesStr}">
       <WeaponSet1 nodes="${ws1Str}"/>
       <WeaponSet2 nodes="${ws2Str}"/>${
         socketXmlParts.length > 0

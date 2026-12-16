@@ -65,7 +65,7 @@ const BLANK_BUILD_XML = `<?xml version="1.0" encoding="UTF-8"?>
 <PathOfBuilding2>
   <Build level="1" targetVersion="0_1" className="Witch" ascendClassName="None" characterLevelAutoMode="false" mainSocketGroup="1" viewMode="TREE"/>
   <Tree activeSpec="1">
-    <Spec title="Default" treeVersion="0_5" classId="1" ascendClassId="0" nodes=""/>
+    <Spec title="Default" treeVersion="1_0" classId="1" ascendClassId="0" nodes=""/>
   </Tree>
   <Skills activeSkillSet="1">
     <SkillSet id="1">
@@ -356,7 +356,7 @@ async function main() {
   console.log('[server] 加载国际服繁中词典...');
   const dictIndex = await loadDictionaries(DICT_DIR);
 
-  console.log('[server] 构建天赋树 0_5 坐标与繁中索引...');
+  console.log('[server] 构建天赋树 1_0 坐标与繁中索引...');
   const treeMeta: TreeMetaResponse = await loadTreeMeta(REPO_ROOT, dictIndex);
   const uniqueJewels = await loadUniqueJewels(REPO_ROOT, dictIndex);
   const uniqueItems: UniqueItemTemplate[] = await loadUniqueItems(REPO_ROOT, dictIndex);

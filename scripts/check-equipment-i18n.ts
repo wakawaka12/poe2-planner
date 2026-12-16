@@ -17,10 +17,16 @@ async function main() {
   const baseMiss: string[] = [];
   for (const f of readdirSync(basesDir).filter((x) => x.endsWith('.lua'))) {
     const txt = readFileSync(join(basesDir, f), 'utf8');
-    for (const m of txt.matchAll(/itemBases\["([^"]+)"\]/g)) {
+    const blocks = txt.split(/itemBases\["([^"]+)"\]\s*=\s*\{/);
+    for (let i = 1; i < blocks.length; i += 2) {
+      const rawKey = blocks[i];
+      const body = blocks[i + 1] ?? '';
+      const head = body.slice(0, body.indexOf('\n}') + 2 || 500);
+      const nameMatch = head.match(/\bname\s*=\s*"([^"]+)"/);
+      const baseName = nameMatch ? nameMatch[1] : rawKey;
       baseTotal++;
-      if (translateNameEnToZhTw(m[1], dict) !== m[1]) baseHit++;
-      else baseMiss.push(`${f}:${m[1]}`);
+      if (translateNameEnToZhTw(baseName, dict) !== baseName) baseHit++;
+      else baseMiss.push(`${f}:${baseName}`);
     }
   }
 

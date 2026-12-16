@@ -225,7 +225,11 @@ export function LeftPanel({
       map.set(fam, list);
     }
     for (const [k, list] of map.entries()) {
-      list.sort((a, b) => (a.tier ?? 0) - (b.tier ?? 0) || a.refName.localeCompare(b.refName));
+      list.sort(
+        (a, b) =>
+          (a.tier && a.tier > 0 ? a.tier : 99) - (b.tier && b.tier > 0 ? b.tier : 99) ||
+          a.refName.localeCompare(b.refName)
+      );
       map.set(k, list);
     }
     return map;
@@ -1375,7 +1379,11 @@ export function LeftPanel({
                                 <div className="flex items-center border border-[#252922] bg-[#0B0C0A]">
                                   {familyVariants.map((variant) => {
                                     const romanMatch = variant.refName.match(/\s+(I|II|III|IV|V)$/);
-                                    const btnLabel = romanMatch ? romanMatch[1] : `T${variant.tier ?? '?'}`;
+                                    const btnLabel = romanMatch
+                                      ? romanMatch[1]
+                                      : variant.tier && variant.tier > 0
+                                        ? `T${variant.tier}`
+                                        : '特';
                                     const active =
                                       variant.refName.toLowerCase() === gem.nameSpec.toLowerCase();
                                     return (

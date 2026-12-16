@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -5,8 +6,11 @@ import zlib from 'node:zlib';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(__dirname, '..');
+const TREE_10_JSON = join(ROOT, 'data', 'assets', 'tree-1_0.json');
+const TREE_10_WEBP = join(ROOT, 'vendor', 'PathOfBuilding-PoE2', 'src', 'TreeData', '1_0', 'skills.webp');
 const TREE_DIR = join(ROOT, 'vendor', 'PathOfBuilding-PoE2', 'src', 'TreeData', '0_5');
 const OUT_DIR = join(ROOT, 'data', 'assets');
+const FFMPEG_SSH_HOST = process.env.FFMPEG_SSH_HOST || 'my-vps';
 
 const TILE_SIZE = 64;
 const ATLAS_COLS = 24;
@@ -290,8 +294,181 @@ async function buildAtlasForVariant(
   };
 }
 
+function cropSpriteRect(
+  src: Uint8Array,
+  srcW: number,
+  srcH: number,
+  rect: { x: number; y: number; w: number; h: number }
+): Uint8Array {
+  const w = Math.max(1, Math.min(rect.w, srcW - rect.x));
+  const h = Math.max(1, Math.min(rect.h, srcH - rect.y));
+  const out = new Uint8Array(w * h * 4);
+  for (let row = 0; row < h; row++) {
+    const srcStart = ((rect.y + row) * srcW + rect.x) * 4;
+    const dstStart = row * w * 4;
+    out.set(src.subarray(srcStart, srcStart + w * 4), dstStart);
+  }
+  return out;
+}
+
+function makeDisabledTile(tile: Uint8Array): Uint8Array {
+  const out = new Uint8Array(tile.length);
+  for (let i = 0; i < tile.length; i += 4) {
+    const luma = 0.299 * tile[i] + 0.587 * tile[i + 1] + 0.114 * tile[i + 2];
+    const v = Math.round(luma * 0.55);
+    out[i] = v;
+    out[i + 1] = v;
+    out[i + 2] = v;
+    out[i + 3] = tile[i + 3];
+  }
+  return out;
+}
+
+function decodeWebpViaSsh(webpBuf: Buffer): { rgba: Uint8Array; width: number; height: number } {
+  const probeRaw = execFileSync(
+    'ssh',
+    [
+      FFMPEG_SSH_HOST,
+      'ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of json -'
+    ],
+    { input: webpBuf, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }
+  );
+  const probe = JSON.parse(probeRaw) as { streams?: Array<{ width: number; height: number }> };
+  const width = probe.streams?.[0]?.width;
+  const height = probe.streams?.[0]?.height;
+  if (!width || !height) {
+    throw new Error(`ffprobe 无法解析 skills.webp 宽高: ${probeRaw}`);
+  }
+  const rawBuf = execFileSync(
+    'ssh',
+    [FFMPEG_SSH_HOST, 'ffmpeg -v error -i - -f rawvideo -pix_fmt rgba -'],
+    { input: webpBuf, maxBuffer: width * height * 4 + 1024 * 1024 }
+  );
+  if (rawBuf.length !== width * height * 4) {
+    throw new Error(`RGBA 字节数不符: expected ${width * height * 4}, got ${rawBuf.length}`);
+  }
+  return { rgba: new Uint8Array(rawBuf), width, height };
+}
+
+function encodeWebpViaSsh(pngBuf: Buffer): Buffer {
+  return execFileSync(
+    'ssh',
+    [
+      FFMPEG_SSH_HOST,
+      'ffmpeg -v error -i - -f webp -c:v libwebp -quality 85 -compression_level 6 -'
+    ],
+    { input: pngBuf, maxBuffer: 16 * 1024 * 1024 }
+  );
+}
+
+async function buildFrom10SpriteSheet() {
+  const [treeRaw, webpBuf] = await Promise.all([
+    readFile(TREE_10_JSON, 'utf8'),
+    readFile(TREE_10_WEBP)
+  ]);
+  const tree = JSON.parse(treeRaw) as {
+    spriteCoords?: Record<string, Record<string, { x: number; y: number; w: number; h: number }>>;
+    nodes?: Record<string, { icon?: string }>;
+  };
+  const skillsCoords = tree.spriteCoords?.['skills.webp'];
+  if (!skillsCoords) {
+    throw new Error('data/assets/tree-1_0.json 缺少 spriteCoords["skills.webp"]');
+  }
+
+  const orderedIcons = Object.keys(skillsCoords).sort();
+  const iconIndex: Record<string, number> = {};
+  orderedIcons.forEach((p, idx) => {
+    iconIndex[p] = idx;
+  });
+
+  // 统计是否有节点图标不在 skills.webp（正常只有空值或 ascendancy 背景节点）
+  const missingNodeIcons = new Set<string>();
+  for (const n of Object.values(tree.nodes ?? {})) {
+    if (n?.icon && iconIndex[n.icon] === undefined) {
+      missingNodeIcons.add(n.icon);
+    }
+  }
+  if (missingNodeIcons.size > 0) {
+    console.warn(`[build-tree-sprites] 注意：有 ${missingNodeIcons.size} 个非 skills.webp 图标:`, [...missingNodeIcons].slice(0, 5));
+  }
+
+  console.log(`[build-tree-sprites] 正在通过 ${FFMPEG_SSH_HOST} ffmpeg 解码 1_0/skills.webp (${orderedIcons.length} 个图标)...`);
+  const sheet = decodeWebpViaSsh(webpBuf);
+
+  const rows = Math.ceil(orderedIcons.length / ATLAS_COLS);
+  const atlasW = ATLAS_COLS * TILE_SIZE;
+  const atlasH = rows * TILE_SIZE;
+  const activeRgba = new Uint8Array(atlasW * atlasH * 4);
+  const disabledRgba = new Uint8Array(atlasW * atlasH * 4);
+
+  for (let idx = 0; idx < orderedIcons.length; idx++) {
+    const iconPath = orderedIcons[idx];
+    const rect = skillsCoords[iconPath];
+    const crop = cropSpriteRect(sheet.rgba, sheet.width, sheet.height, rect);
+    const tile = resampleBilinearToTile(crop, rect.w, rect.h, TILE_SIZE);
+    const dimTile = makeDisabledTile(tile);
+
+    const col = idx % ATLAS_COLS;
+    const row = Math.floor(idx / ATLAS_COLS);
+    const baseDstX = col * TILE_SIZE;
+    const baseDstY = row * TILE_SIZE;
+
+    for (let y = 0; y < TILE_SIZE; y++) {
+      const srcStart = y * TILE_SIZE * 4;
+      const dstStart = ((baseDstY + y) * atlasW + baseDstX) * 4;
+      activeRgba.set(tile.subarray(srcStart, srcStart + TILE_SIZE * 4), dstStart);
+      disabledRgba.set(dimTile.subarray(srcStart, srcStart + TILE_SIZE * 4), dstStart);
+    }
+  }
+
+  const activePng = encodeRgbaToPng(activeRgba, atlasW, atlasH);
+  const disabledPng = encodeRgbaToPng(disabledRgba, atlasW, atlasH);
+  const activeWebp = encodeWebpViaSsh(activePng);
+  const disabledWebp = encodeWebpViaSsh(disabledPng);
+
+  await Promise.all([
+    writeFile(join(OUT_DIR, 'tree-icons-active.png'), activePng),
+    writeFile(join(OUT_DIR, 'tree-icons-disabled.png'), disabledPng),
+    writeFile(join(OUT_DIR, 'tree-icons-active.webp'), activeWebp),
+    writeFile(join(OUT_DIR, 'tree-icons-disabled.webp'), disabledWebp),
+    writeFile(
+      join(OUT_DIR, 'tree-icons-index.json'),
+      JSON.stringify({
+        tileSize: TILE_SIZE,
+        cols: ATLAS_COLS,
+        width: atlasW,
+        height: atlasH,
+        count: orderedIcons.length,
+        icons: iconIndex
+      }),
+      'utf8'
+    )
+  ]);
+
+  console.log(
+    `[build-tree-sprites] 1_0 图集生成完成: ${atlasW}x${atlasH} (${orderedIcons.length} 个图标), activePng=${(
+      activePng.length /
+      1024 /
+      1024
+    ).toFixed(2)} MB, activeWebp=${(activeWebp.length / 1024).toFixed(1)} KB, disabledWebp=${(
+      disabledWebp.length / 1024
+    ).toFixed(1)} KB`
+  );
+}
+
 async function main() {
   await mkdir(OUT_DIR, { recursive: true });
+  const useLegacy05 = process.argv.includes('--legacy-0_5');
+  if (!useLegacy05) {
+    try {
+      await readFile(TREE_10_WEBP);
+      await buildFrom10SpriteSheet();
+      return;
+    } catch (err) {
+      console.warn('[build-tree-sprites] 1_0 skills.webp 不可用，回退 0_5 dds 模式:', (err as Error).message);
+    }
+  }
+
   const treeRaw = await readFile(join(TREE_DIR, 'tree.json'), 'utf8');
   const tree = JSON.parse(treeRaw) as {
     ddsCoords: Record<string, Record<string, number>>;
