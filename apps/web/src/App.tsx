@@ -4,11 +4,11 @@ import {
   BookmarkPlus,
   ChevronLeft,
   ChevronRight,
+  ClipboardPaste,
   GitBranch,
   Share2,
   Shield,
   Sparkles,
-  Upload,
   X
 } from 'lucide-react';
 import type {
@@ -49,6 +49,13 @@ import { LeftPanel } from './components/LeftPanel';
 import { PassiveTreeCanvas } from './components/PassiveTreeCanvas';
 import { StatsPanel } from './components/StatsPanel';
 import { TopBar } from './components/TopBar';
+import {
+  computeClipboardFingerprint,
+  detectClipboardPayload,
+  formatCalcDiffSummary,
+  isBuildPayloadKind,
+  type DetectedClipboardPayload
+} from './utils/clipboardDetect';
 import type { TermScriptMode } from './utils/search';
 import { pruneDisconnectedNodes } from './utils/treeGraph';
 
@@ -58,8 +65,16 @@ const BuildHistoryDrawer = lazy(() =>
 const EquipmentWorkbench = lazy(() =>
   import('./components/EquipmentWorkbench').then((m) => ({ default: m.EquipmentWorkbench }))
 );
+const ImportSyncModal = lazy(() =>
+  import('./components/ImportSyncModal').then((m) => ({ default: m.ImportSyncModal }))
+);
 const JewelSocketModal = lazy(() =>
   import('./components/JewelSocketModal').then((m) => ({ default: m.JewelSocketModal }))
+);
+const QuickPasteCompareModal = lazy(() =>
+  import('./components/QuickPasteCompareModal').then((m) => ({
+    default: m.QuickPasteCompareModal
+  }))
 );
 
 const BUILD_XML_STORAGE_KEY = 'poe2_current_build_xml';
@@ -149,11 +164,18 @@ export function App() {
     }
   };
 
-  // 导入弹窗、短链分享预览与历史构筑抽屉
+  // 导入弹窗、剪贴板自动同步、全局试穿对比、短链分享预览与历史构筑抽屉
   const [importOpen, setImportOpen] = useState(false);
-  const [importInput, setImportInput] = useState('');
-  const [importFileName, setImportFileName] = useState('');
-  const importFileInputRef = useRef<HTMLInputElement | null>(null);
+  const [awaitingExternalSync, setAwaitingExternalSync] = useState(false);
+  const [clipboardBanner, setClipboardBanner] = useState<
+    | { mode: 'detected'; payload: DetectedClipboardPayload }
+    | { mode: 'awaiting_click' }
+    | null
+  >(null);
+  const [quickPasteItemRaw, setQuickPasteItemRaw] = useState<string | null>(null);
+  const ownClipboardFpsRef = useRef<Set<string>>(new Set());
+  const dismissedClipboardFpsRef = useRef<Set<string>>(new Set());
+  const clipboardCheckBusyRef = useRef(false);
   const [sharedPreview, setSharedPreview] = useState<ShareBuildMeta | null>(null);
   const [sharing, setSharing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -415,6 +437,7 @@ export function App() {
         calc
       });
       const fullUrl = `${window.location.origin}${res.path}`;
+      ownClipboardFpsRef.current.add(computeClipboardFingerprint(fullUrl));
       try {
         await navigator.clipboard.writeText(fullUrl);
         showNotice('ok', `已生成并复制短链：${fullUrl}`);
@@ -523,30 +546,38 @@ export function App() {
     }
   };
 
-  const handleImportFileSelected = async (file: File) => {
-    try {
-      const text = await file.text();
-      if (!text.trim()) {
-        showNotice('err', `文件「${file.name}」内容为空`);
-        return;
-      }
-      setImportInput(text);
-      setImportFileName(file.name);
-    } catch (err) {
-      showNotice('err', `读取文件失败：${(err as Error).message}`);
-    }
-  };
-
-  const handleImportSubmit = async () => {
-    const trimmed = importInput.trim();
-    if (!trimmed) return;
+  const handleImportBuildText = async (
+    rawInput: string,
+    opts?: { keepPrev?: boolean; sourceLabel?: string; fileName?: string }
+  ): Promise<boolean> => {
+    const trimmed = rawInput.trim();
+    if (!trimmed) return false;
+    const prevSnapshot = calc;
+    const shouldKeepPrev = Boolean(opts?.keepPrev && prevSnapshot?.ok);
     setLoading(true);
     try {
       const next = await importBuild(trimmed);
-      applyCalcResult(next, false);
-      setImportOpen(false);
-      setImportInput('');
-      setImportFileName('');
+      if (!next.ok) {
+        showNotice('err', next.error || '构筑导入失败');
+        return false;
+      }
+      if (sharedPreview) {
+        setSharedPreview(null);
+        window.history.replaceState({}, '', '/');
+      }
+      applyCalcResult(next, shouldKeepPrev, true);
+      dismissedClipboardFpsRef.current.add(computeClipboardFingerprint(trimmed));
+      setClipboardBanner((cur) =>
+        cur?.mode === 'detected' &&
+        cur.payload.fingerprint === computeClipboardFingerprint(trimmed)
+          ? null
+          : cur
+      );
+      setAwaitingExternalSync(false);
+
+      const diffText = shouldKeepPrev ? formatCalcDiffSummary(prevSnapshot, next) : '';
+      const diffSuffix = diffText ? `（变化：${diffText}）` : '';
+
       if (next.importMeta?.sourceFormat === 'build') {
         const nodeCount = next.state?.tree.nodes.length ?? 0;
         const skillCount = next.state?.skills.length ?? 0;
@@ -559,25 +590,176 @@ export function App() {
         if (nodeCount === 0) {
           showNotice(
             'err',
-            `已载入 .build「${next.importMeta.buildName || '未命名'}」，但未识别到有效天赋节点${warnText}`
+            `已载入 .build「${next.importMeta.buildName || opts?.fileName || '未命名'}」，但未识别到有效天赋节点${warnText}`
           );
         } else {
           showNotice(
             'ok',
-            `已反向导入 .build 构筑「${next.importMeta.buildName || '未命名'}」（天赋 ${nodeCount} 点 · 技能 ${skillCount} 组 · 装备 ${itemCount} 件）${warnText}`
+            `已反向导入 .build 构筑「${next.importMeta.buildName || opts?.fileName || '未命名'}」（天赋 ${nodeCount} 点 · 技能 ${skillCount} 组 · 装备 ${itemCount} 件）${warnText}${diffSuffix}`
           );
         }
       } else {
-        showNotice('ok', '构筑导入成功');
+        const prefix = opts?.sourceLabel || '构筑导入成功';
+        showNotice('ok', `${prefix}${diffSuffix}`);
       }
       const histTitle =
         next.importMeta?.buildName ||
         `${next.state?.classNameZhTw || next.buildInfo.className} · ${next.buildInfo.mainSkillNameZhTw || next.buildInfo.mainSkillName || '导入构筑'}`;
       void recordHistoryEntry(next, next.importMeta?.sourceFormat ?? 'xml', histTitle);
+      return true;
     } catch (err) {
       showNotice('err', (err as Error).message);
+      return false;
     } finally {
       setLoading(false);
+    }
+  };
+
+  // 切回页面时静默检测剪贴板中的 PoB2 分享码 / 链接 / 游戏内装备
+  useEffect(() => {
+    const checkClipboardOnReturn = async () => {
+      if (clipboardCheckBusyRef.current) return;
+      if (document.visibilityState === 'hidden') return;
+      if (importOpen || quickPasteItemRaw !== null || activeJewelNodeId !== null) return;
+      if (!window.isSecureContext || !navigator.clipboard?.readText) {
+        if (awaitingExternalSync) {
+          setClipboardBanner({ mode: 'awaiting_click' });
+        }
+        return;
+      }
+
+      clipboardCheckBusyRef.current = true;
+      try {
+        const text = await navigator.clipboard.readText();
+        const detected = detectClipboardPayload(text);
+        if (
+          detected.kind === 'none' ||
+          ownClipboardFpsRef.current.has(detected.fingerprint) ||
+          dismissedClipboardFpsRef.current.has(detected.fingerprint)
+        ) {
+          if (awaitingExternalSync) {
+            setClipboardBanner((cur) => cur ?? { mode: 'awaiting_click' });
+          }
+          return;
+        }
+        if (detected.kind === 'game_item' && !(xml && calc?.ok)) {
+          return;
+        }
+        setClipboardBanner({ mode: 'detected', payload: detected });
+        setAwaitingExternalSync(false);
+      } catch {
+        // 浏览器策略不允许无手势读取剪贴板时，若用户刚打开过 pob.cool 则给出 1 键读取提示条
+        if (awaitingExternalSync) {
+          setClipboardBanner({ mode: 'awaiting_click' });
+        }
+      } finally {
+        clipboardCheckBusyRef.current = false;
+      }
+    };
+
+    const onFocus = () => {
+      void checkClipboardOnReturn();
+    };
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkClipboardOnReturn();
+      }
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [awaitingExternalSync, importOpen, quickPasteItemRaw, activeJewelNodeId, xml, calc?.ok]);
+
+  // 全局 Ctrl+V：在非输入框/非弹窗状态下粘贴游戏装备即刻试穿对比，粘贴 PoB 码即刻同步构筑
+  useEffect(() => {
+    const onGlobalPaste = (e: ClipboardEvent) => {
+      if (
+        importOpen ||
+        quickPasteItemRaw !== null ||
+        activeJewelNodeId !== null ||
+        shareCodeModal !== null
+      ) {
+        return;
+      }
+      const active = document.activeElement as HTMLElement | null;
+      const target = e.target as HTMLElement | null;
+      const isEditable = (el: HTMLElement | null) =>
+        Boolean(
+          el &&
+            (el.tagName === 'INPUT' ||
+              el.tagName === 'TEXTAREA' ||
+              el.tagName === 'SELECT' ||
+              el.isContentEditable)
+        );
+      if (isEditable(active) || isEditable(target)) {
+        return;
+      }
+      const text = e.clipboardData?.getData('text/plain') ?? '';
+      if (!text.trim()) return;
+      const detected = detectClipboardPayload(text);
+      if (detected.kind === 'none') return;
+
+      if (detected.kind === 'game_item') {
+        e.preventDefault();
+        if (xml && calc?.ok) {
+          setClipboardBanner((cur) =>
+            cur?.mode === 'detected' && cur.payload.fingerprint === detected.fingerprint
+              ? null
+              : cur
+          );
+          setQuickPasteItemRaw(detected.rawText);
+        } else {
+          showNotice('err', '请先加载或同步构筑后再试穿对比装备');
+        }
+        return;
+      }
+
+      if (isBuildPayloadKind(detected.kind)) {
+        e.preventDefault();
+        setClipboardBanner(null);
+        void handleImportBuildText(detected.rawText, {
+          keepPrev: Boolean(calc?.ok),
+          sourceLabel: '已从剪贴板同步构筑'
+        });
+      }
+    };
+    window.addEventListener('paste', onGlobalPaste);
+    return () => window.removeEventListener('paste', onGlobalPaste);
+  });
+
+  const handleBannerManualReadClipboard = async () => {
+    if (!navigator.clipboard?.readText) {
+      setImportOpen(true);
+      return;
+    }
+    try {
+      const text = await navigator.clipboard.readText();
+      const detected = detectClipboardPayload(text);
+      if (detected.kind === 'game_item') {
+        setClipboardBanner(null);
+        setAwaitingExternalSync(false);
+        if (xml && calc?.ok) {
+          setQuickPasteItemRaw(detected.rawText);
+        } else {
+          showNotice('err', '请先加载或同步构筑后再试穿对比装备');
+        }
+        return;
+      }
+      if (isBuildPayloadKind(detected.kind)) {
+        setClipboardBanner(null);
+        setAwaitingExternalSync(false);
+        await handleImportBuildText(detected.rawText, {
+          keepPrev: Boolean(calc?.ok),
+          sourceLabel: '已从剪贴板同步构筑'
+        });
+        return;
+      }
+      showNotice('err', '剪贴板里未检测到 PoB2 分享码或游戏内装备文本');
+    } catch {
+      showNotice('err', '无法读取剪贴板，请直接按 Ctrl+V 粘贴');
     }
   };
 
@@ -591,6 +773,7 @@ export function App() {
       const res = await exportBuildApi(xml, format, name);
 
       if (format === 'pob_code') {
+        ownClipboardFpsRef.current.add(computeClipboardFingerprint(res.content));
         try {
           await navigator.clipboard.writeText(res.content);
           showNotice('ok', `已复制 PoB2 分享码（${res.content.length} 字符）`);
@@ -693,6 +876,7 @@ export function App() {
         onLoadSample={() => void handleLoadSample()}
         onLoadBlank={() => void handleLoadBlank()}
         onOpenHistory={() => setHistoryOpen(true)}
+        onOpenSync={() => setImportOpen(true)}
         onOpenImport={() => setImportOpen(true)}
         onShareBuild={() => void handleShareBuild()}
         onToggleLeftPanel={() => setLeftCollapsedPersist((v) => !v)}
@@ -727,6 +911,90 @@ export function App() {
               className="px-2 py-0.5 text-[11px] bg-[#171A15] border border-[#363C31] text-[#E6E8E3] hover:border-[#8E9587] cursor-pointer"
             >
               退出预览
+            </button>
+          </div>
+        </div>
+      )}
+
+      {clipboardBanner && (
+        <div
+          className={`px-3 sm:px-4 py-1.5 text-xs border-b flex items-center justify-between gap-2 flex-wrap shrink-0 ${
+            clipboardBanner.mode === 'detected' &&
+            clipboardBanner.payload.kind === 'game_item'
+              ? 'bg-[#111D29] border-[#38BDF8]/50 text-[#BAE6FD]'
+              : 'bg-[#0F1B14] border-[#00E676]/50 text-[#BBF7D0]'
+          }`}
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <ClipboardPaste className="w-3.5 h-3.5 shrink-0 text-[#00E676]" />
+            {clipboardBanner.mode === 'awaiting_click' ? (
+              <span className="truncate">
+                刚从 <strong className="text-[#E6E8E3]">pob.cool</strong> 回来？点击读取剪贴板里的分享码一键同步
+              </span>
+            ) : clipboardBanner.payload.kind === 'game_item' ? (
+              <span className="truncate">
+                检测到剪贴板装备：<strong className="text-[#E6E8E3]">{clipboardBanner.payload.summary}</strong>
+              </span>
+            ) : (
+              <span className="truncate">
+                检测到剪贴板构筑：<strong className="text-[#E6E8E3]">{clipboardBanner.payload.summary}</strong>
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {clipboardBanner.mode === 'awaiting_click' ? (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => void handleBannerManualReadClipboard()}
+                className="px-2.5 py-0.5 text-[11px] font-semibold bg-[#00E676] text-[#0B0C0A] hover:opacity-90 disabled:opacity-40 cursor-pointer"
+              >
+                读取剪贴板并同步
+              </button>
+            ) : clipboardBanner.payload.kind === 'game_item' ? (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  const raw = clipboardBanner.payload.rawText;
+                  dismissedClipboardFpsRef.current.add(clipboardBanner.payload.fingerprint);
+                  setClipboardBanner(null);
+                  setQuickPasteItemRaw(raw);
+                }}
+                className="px-2.5 py-0.5 text-[11px] font-semibold bg-[#38BDF8] text-[#0B0C0A] hover:opacity-90 disabled:opacity-40 cursor-pointer"
+              >
+                一键试穿对比
+              </button>
+            ) : (
+              <button
+                type="button"
+                disabled={loading}
+                onClick={() => {
+                  const payload = clipboardBanner.payload;
+                  setClipboardBanner(null);
+                  void handleImportBuildText(payload.rawText, {
+                    keepPrev: Boolean(calc?.ok),
+                    sourceLabel: '已从剪贴板同步构筑'
+                  });
+                }}
+                className="px-2.5 py-0.5 text-[11px] font-semibold bg-[#00E676] text-[#0B0C0A] hover:opacity-90 disabled:opacity-40 cursor-pointer"
+              >
+                一键同步并对比
+              </button>
+            )}
+            <button
+              type="button"
+              aria-label="忽略提示"
+              onClick={() => {
+                if (clipboardBanner.mode === 'detected') {
+                  dismissedClipboardFpsRef.current.add(clipboardBanner.payload.fingerprint);
+                }
+                setAwaitingExternalSync(false);
+                setClipboardBanner(null);
+              }}
+              className="p-0.5 hover:opacity-75 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
             </button>
           </div>
         </div>
@@ -957,89 +1225,44 @@ export function App() {
         </Suspense>
       )}
 
-      {/* 导入构筑弹窗 */}
+      {/* 同步 / 导入构筑弹窗 */}
       {importOpen && (
-        <div className="fixed inset-0 z-50 bg-black/75 flex items-center justify-center p-2 sm:p-4">
-          <div
-            onDragOver={(e) => e.preventDefault()}
-            onDrop={(e) => {
-              e.preventDefault();
-              const file = e.dataTransfer.files?.[0];
-              if (file) void handleImportFileSelected(file);
+        <Suspense fallback={null}>
+          <ImportSyncModal
+            loading={loading}
+            hasExistingBuild={Boolean(calc?.ok)}
+            onClose={() => setImportOpen(false)}
+            onStartExternalSync={() => setAwaitingExternalSync(true)}
+            onImport={(input, options) => handleImportBuildText(input, options)}
+          />
+        </Suspense>
+      )}
+
+      {/* 全局 Ctrl+V 装备极速试穿对比弹窗 */}
+      {quickPasteItemRaw !== null && (
+        <Suspense fallback={null}>
+          <QuickPasteCompareModal
+            rawText={quickPasteItemRaw}
+            xml={xml}
+            calc={calc}
+            treeMeta={treeMeta}
+            termMode={termMode}
+            loading={loading}
+            onClose={() => setQuickPasteItemRaw(null)}
+            onEquip={(slotName, englishItemText) => {
+              setQuickPasteItemRaw(null);
+              void handleMutate({
+                equipItem: { slotName, rawText: englishItemText }
+              });
             }}
-            className="w-full max-w-lg max-h-[92dvh] overflow-y-auto bg-[#111310] border border-[#363C31] p-3 sm:p-4 space-y-3"
-          >
-            <div className="flex items-center justify-between gap-2 border-b border-[#252922] pb-2">
-              <span className="text-xs font-semibold text-[#FFB800]">
-                导入构筑（.build 文件 / PoB2 分享码 / XML / pobb.in / poe2db.tw）
-              </span>
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="text-[#8E9587] hover:text-[#E6E8E3] cursor-pointer shrink-0"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#171A15] border border-dashed border-[#363C31] px-3 py-2 text-xs">
-              <input
-                ref={importFileInputRef}
-                type="file"
-                accept=".build,.json,.xml,.txt"
-                className="hidden"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) void handleImportFileSelected(file);
-                  e.currentTarget.value = '';
-                }}
-              />
-              <button
-                type="button"
-                onClick={() => importFileInputRef.current?.click()}
-                className="px-2.5 py-1 bg-[#221E12] border border-[#FFB800] text-[#FFB800] hover:bg-[#2F2815] cursor-pointer flex items-center gap-1.5 shrink-0"
-              >
-                <Upload className="w-3.5 h-3.5" />
-                选择本地 .build / .xml 文件
-              </button>
-              <span className="text-[11px] text-[#8E9587] truncate">
-                {importFileName ? (
-                  <span className="text-[#00E676]">已载入：{importFileName}</span>
-                ) : (
-                  '或直接将 .build 文件拖放到此处 / 在下方粘贴内容'
-                )}
-              </span>
-            </div>
-
-            <textarea
-              rows={6}
-              value={importInput}
-              onChange={(e) => {
-                setImportInput(e.target.value);
-                if (importFileName) setImportFileName('');
-              }}
-              placeholder="粘贴 .build JSON 内容、PoB2 分享码、完整 XML，或 https://pobb.in/... / https://poe2db.tw/pob/..."
-              className="w-full bg-[#0B0C0A] border border-[#252922] p-2.5 text-xs text-[#E6E8E3] placeholder-[#5A6055] focus:outline-none focus:border-[#FFB800]"
-            />
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(false)}
-                className="px-3 py-1.5 text-xs bg-[#171A15] border border-[#252922] text-[#8E9587] cursor-pointer"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={loading || !importInput.trim()}
-                onClick={() => void handleImportSubmit()}
-                className="px-4 py-1.5 text-xs font-medium bg-[#FFB800] text-[#0B0C0A] disabled:opacity-40 cursor-pointer"
-              >
-                确认导入
-              </button>
-            </div>
-          </div>
-        </div>
+            onSocketJewel={(nodeId, englishItemText) => {
+              setQuickPasteItemRaw(null);
+              void handleMutate({
+                socketJewel: { nodeId, rawText: englishItemText }
+              });
+            }}
+          />
+        </Suspense>
       )}
 
       {/* 分享码输出弹窗 */}

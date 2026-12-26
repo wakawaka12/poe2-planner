@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import {
   ChevronDown,
+  CloudDownload,
   Copy,
   Download,
   FileCode2,
@@ -41,6 +42,7 @@ interface TopBarProps {
   onLoadSample: () => void;
   onLoadBlank: () => void;
   onOpenHistory: () => void;
+  onOpenSync: () => void;
   onOpenImport: () => void;
   onShareBuild: () => void;
   onToggleLeftPanel: () => void;
@@ -66,6 +68,7 @@ export function TopBar({
   onLoadSample,
   onLoadBlank,
   onOpenHistory,
+  onOpenSync,
   onOpenImport,
   onShareBuild,
   onToggleLeftPanel,
@@ -244,6 +247,18 @@ export function TopBar({
               </button>
               {moreOpen && (
                 <div className="absolute right-0 top-full mt-1 w-44 bg-[#111310] border border-[#363C31] z-50 shadow-2xl text-xs">
+                  <button
+                    type="button"
+                    disabled={loading}
+                    onClick={() => {
+                      setMoreOpen(false);
+                      onOpenSync();
+                    }}
+                    className="w-full px-3 py-2 text-left hover:bg-[#171A15] border-b border-[#252922] text-[#00E676] cursor-pointer flex items-center gap-2"
+                  >
+                    <CloudDownload className="w-3.5 h-3.5" />
+                    从 pob.cool 同步角色
+                  </button>
                   <button
                     type="button"
                     disabled={loading}
@@ -559,6 +574,17 @@ export function TopBar({
               {historyCount}
             </span>
           )}
+        </button>
+
+        <button
+          type="button"
+          onClick={onOpenSync}
+          disabled={loading}
+          title="免装 PoB2，通过 pob.cool 或剪贴板一键同步角色（支持任意界面 Ctrl+V）"
+          className="flex items-center gap-1 px-2 py-1 text-xs bg-[#0F1B14] border border-[#1E442A] text-[#00E676] hover:border-[#00E676] disabled:opacity-50 cursor-pointer whitespace-nowrap"
+        >
+          <CloudDownload className="w-3.5 h-3.5" />
+          同步角色
         </button>
 
         <button
