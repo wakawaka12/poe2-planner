@@ -179,6 +179,11 @@ export function EquipmentWorkbench({
   const activeSlotState = slotMap.get(selectedSlot);
   const hoveredSlotState = hoveredSlotName ? slotMap.get(hoveredSlotName) : undefined;
   const hasThirdRing = slotMap.has('Ring 3');
+  const hasProsperosCoins =
+    slotMap.has("Prospero's Coin 1") || slotMap.has("Prospero's Coin 2");
+  const extraLimbSlots = (['Arm 1', 'Arm 2', 'Leg 1', 'Leg 2'] as const).filter((s) =>
+    slotMap.has(s)
+  );
   const hasThirdWeaponSet =
     (buildState?.weaponSetCount ?? 2) >= 3 ||
     slotMap.has('Weapon 1 Set 3') ||
@@ -613,6 +618,32 @@ export function EquipmentWorkbench({
             {renderDollSlot('Flask 2', '蓝瓶', 'col-start-5 row-start-7 row-span-1', true)}
           </div>
         </div>
+
+        {/* 1.0 专属扩展槽位：暗影刺客硬币槽 & 已穿戴的超然肢体 */}
+        {(hasProsperosCoins || extraLimbSlots.length > 0) && (
+          <div className="bg-[#0B0C0A] border border-[#252922] p-2 space-y-1.5">
+            <div className="text-[10px] font-semibold text-[#FFB800]">
+              1.0 专属扩展槽位
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5 auto-rows-[48px]">
+              {slotMap.has("Prospero's Coin 1") &&
+                renderDollSlot("Prospero's Coin 1", '硬币 1', 'col-span-1 row-span-1', true)}
+              {slotMap.has("Prospero's Coin 2") &&
+                renderDollSlot("Prospero's Coin 2", '硬币 2', 'col-span-1 row-span-1', true)}
+              {extraLimbSlots.map((limbSlot) => {
+                const label =
+                  limbSlot === 'Arm 1'
+                    ? '右臂'
+                    : limbSlot === 'Arm 2'
+                      ? '左臂'
+                      : limbSlot === 'Leg 1'
+                        ? '右腿'
+                        : '左腿';
+                return renderDollSlot(limbSlot, label, 'col-span-1 row-span-1', true);
+              })}
+            </div>
+          </div>
+        )}
 
         {/* 天赋树已激活珠宝插槽快捷区 */}
         {(buildState?.jewels?.length ?? 0) > 0 && (
@@ -1276,12 +1307,26 @@ export function EquipmentWorkbench({
               )}
 
               {parsedPreview?.suggestedSlots &&
-                parsedPreview.suggestedSlots.filter((s) => s !== 'Ring 3' || hasThirdRing).length >
-                  1 && (
+                parsedPreview.suggestedSlots.filter(
+                  (s) =>
+                    (s !== 'Ring 3' || hasThirdRing) &&
+                    ((s !== 'Weapon 1 Set 3' && s !== 'Weapon 2 Set 3') || hasThirdWeaponSet) &&
+                    (!s.startsWith("Prospero's Coin") || hasProsperosCoins) &&
+                    ((s !== 'Arm 1' && s !== 'Arm 2' && s !== 'Leg 1' && s !== 'Leg 2') ||
+                      slotMap.has(s))
+                ).length > 1 && (
                   <div className="flex items-center flex-wrap gap-1 text-[10px]">
                     <span className="text-[#8E9587]">可选槽位:</span>
                     {parsedPreview.suggestedSlots
-                      .filter((s) => s !== 'Ring 3' || hasThirdRing)
+                      .filter(
+                        (s) =>
+                          (s !== 'Ring 3' || hasThirdRing) &&
+                          ((s !== 'Weapon 1 Set 3' && s !== 'Weapon 2 Set 3') ||
+                            hasThirdWeaponSet) &&
+                          (!s.startsWith("Prospero's Coin") || hasProsperosCoins) &&
+                          ((s !== 'Arm 1' && s !== 'Arm 2' && s !== 'Leg 1' && s !== 'Leg 2') ||
+                            slotMap.has(s))
+                      )
                       .map((s) => (
                         <button
                           key={s}

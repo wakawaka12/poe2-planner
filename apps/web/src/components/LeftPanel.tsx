@@ -292,7 +292,20 @@ export function LeftPanel({
         (buildState?.items ?? []).map((it) => [it.slotName, it])
       );
       const hasThirdRing = slotMap.has('Ring 3');
-      const decision = pickBestTargetSlot(parsed, selectedSlot, 1, slotMap, hasThirdRing);
+      const hasThirdWeaponSet =
+        (buildState?.weaponSetCount ?? 2) >= 3 ||
+        slotMap.has('Weapon 1 Set 3') ||
+        slotMap.has('Weapon 2 Set 3');
+      const defaultWs: 1 | 2 | 3 =
+        buildState?.defaultWeaponSet ?? (buildState?.useSecondWeaponSet ? 2 : 1);
+      const decision = pickBestTargetSlot(
+        parsed,
+        selectedSlot,
+        defaultWs,
+        slotMap,
+        hasThirdRing,
+        hasThirdWeaponSet
+      );
       if (parsed.isJewel) {
         setSlotDetectNote('检测到珠宝，请直接在中间天赋树点击空珠宝孔镶嵌。');
       } else if (decision.targetSlot && decision.autoSwitched) {

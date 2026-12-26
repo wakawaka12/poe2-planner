@@ -427,6 +427,22 @@ async function main() {
     );
     console.log('[PASS 9] 决斗者 Master at Arms 第三套武器 (槽位/画笔/默认手持/技能绑定) 全链路校验通过');
 
+    // 10. 暗影刺客 Assassin (#1053 Prospero's Blade) 专属硬币槽按需导出校验
+    assert(
+      !duelistBase.state?.items.some((i) => i.slotName === "Prospero's Coin 1"),
+      "非暗影刺客构筑不应导出空的 Prospero's Coin 1 槽位"
+    );
+    const assassinCoins = await pool.mutateAndEvaluate(BLANK_XML, {
+      className: 'Shadow',
+      ascendClassName: 'Assassin',
+      tree: { nodes: [44683, 5162, 43404, 1053] }
+    });
+    assert.equal(assassinCoins.ok, true);
+    const coin1 = assassinCoins.state?.items.find((i) => i.slotName === "Prospero's Coin 1");
+    const coin2 = assassinCoins.state?.items.find((i) => i.slotName === "Prospero's Coin 2");
+    assert(coin1 && coin2, "点亮 Prospero's Blade (#1053) 后应导出 Prospero's Coin 1 和 2 槽位");
+    console.log("[PASS 10] 暗影刺客 Assassin Prospero's Coin 1/2 专属槽位按需导出校验通过");
+
     console.log('ALL REGRESSION CHECKS PASSED!');
   } finally {
     await pool.close();

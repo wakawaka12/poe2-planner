@@ -257,20 +257,29 @@ export function StatsPanel({
   const totalNodes = state?.tree.nodes.length ?? 0;
   const ws1Count = state?.tree.weaponSet1Nodes.length ?? 0;
   const ws2Count = state?.tree.weaponSet2Nodes.length ?? 0;
+  const ws3Count = state?.tree.weaponSet3Nodes?.length ?? 0;
+  const hasThirdWeaponSet = (state?.weaponSetCount ?? 2) >= 3 || ws3Count > 0;
   const pp = state?.tree.passivePoints ?? fallbackBudget ?? undefined;
   const charLevel = state?.level ?? buildInfo.level ?? 1;
   const questMax = pp?.questPointsMax ?? 24;
   const maxRegular = pp?.maxRegularPoints ?? Math.max(0, charLevel - 1 + questMax);
-  const regularUsed = pp?.regularUsed ?? Math.max(0, totalNodes - Math.min(ws1Count, ws2Count));
+  const regularUsed =
+    pp?.regularUsed ??
+    Math.max(0, totalNodes - ws1Count - ws2Count - ws3Count) +
+      Math.max(ws1Count, ws2Count, ws3Count);
   const maxWs = pp?.maxWeaponSetPoints ?? 24;
   const ascUsed = pp?.ascUsed ?? 0;
   const maxAsc = pp?.maxAscPoints ?? 8;
-  const currentActiveWs =
-    currentEntry?.group.activeWeaponSet ?? state?.activeWeaponSet ?? (state?.useSecondWeaponSet ? 2 : 1);
+  const currentActiveWs: 1 | 2 | 3 =
+    currentEntry?.group.activeWeaponSet ??
+    state?.activeWeaponSet ??
+    state?.defaultWeaponSet ??
+    (state?.useSecondWeaponSet ? 2 : 1);
   const currentGroupIsBoth = Boolean(
     currentEntry &&
       currentEntry.group.set1 !== false &&
       currentEntry.group.set2 !== false &&
+      (!hasThirdWeaponSet || currentEntry.group.set3 !== false) &&
       !currentEntry.group.weaponSetLocked &&
       !currentEntry.group.weaponSetForcedBoth
   );
@@ -324,27 +333,52 @@ export function StatsPanel({
                 <button
                   type="button"
                   disabled={loading}
-                  onClick={() =>
-                    onMutate({ activeWeaponSet: currentActiveWs === 1 ? 2 : 1 })
+                  onClick={() => {
+                    const nextWs: 1 | 2 | 3 = hasThirdWeaponSet
+                      ? currentActiveWs === 1
+                        ? 2
+                        : currentActiveWs === 2
+                          ? 3
+                          : 1
+                      : currentActiveWs === 1
+                        ? 2
+                        : 1;
+                    onMutate({ activeWeaponSet: nextWs });
+                  }}
+                  title={
+                    hasThirdWeaponSet
+                      ? '当前技能绑定为通用，点击循环切换默认手持一号手 / 二号手 / 三号手并重算'
+                      : '当前技能绑定为通用，点击切换默认手持一号手 / 二号手并重算'
                   }
-                  title="当前技能绑定为通用，点击切换默认手持一号手 / 二号手并重算"
                   className={`px-1.5 py-0.5 text-[10px] border cursor-pointer shrink-0 ${
-                    currentActiveWs === 2
-                      ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
-                      : 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
+                    currentActiveWs === 3
+                      ? 'border-[#38BDF8]/60 bg-[#10202C] text-[#38BDF8]'
+                      : currentActiveWs === 2
+                        ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
+                        : 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
                   }`}
                 >
-                  {currentActiveWs === 2 ? '二号手 II ⇄' : '一号手 I ⇄'}
+                  {currentActiveWs === 3
+                    ? '三号手 III ⇄'
+                    : currentActiveWs === 2
+                      ? '二号手 II ⇄'
+                      : '一号手 I ⇄'}
                 </button>
               ) : (
                 <span
                   className={`px-1.5 py-0.5 text-[10px] border shrink-0 ${
-                    currentActiveWs === 2
-                      ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
-                      : 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
+                    currentActiveWs === 3
+                      ? 'border-[#38BDF8]/60 bg-[#10202C] text-[#38BDF8]'
+                      : currentActiveWs === 2
+                        ? 'border-[#00E676]/60 bg-[#0F1E16] text-[#00E676]'
+                        : 'border-[#FF3B30]/60 bg-[#241212] text-[#FF3B30]'
                   }`}
                 >
-                  {currentActiveWs === 2 ? '二号手 II' : '一号手 I'}
+                  {currentActiveWs === 3
+                    ? '三号手 III'
+                    : currentActiveWs === 2
+                      ? '二号手 II'
+                      : '一号手 I'}
                 </span>
               ))}
           </div>
@@ -380,11 +414,13 @@ export function StatsPanel({
                 formatTerm(opt.skill.nameZhTw, termMode) || opt.skill.name;
               const prefix = opt.isMainSkill ? '★ [主力] ' : '';
               const wsTag =
-                opt.group.set1 !== false && opt.group.set2 === false
+                opt.group.set1 !== false && opt.group.set2 === false && opt.group.set3 === false
                   ? ' [一号手]'
-                  : opt.group.set1 === false && opt.group.set2 !== false
+                  : opt.group.set1 === false && opt.group.set2 !== false && opt.group.set3 === false
                     ? ' [二号手]'
-                    : '';
+                    : opt.group.set1 === false && opt.group.set2 === false && opt.group.set3 !== false
+                      ? ' [三号手]'
+                      : '';
               return (
                 <option
                   key={`${opt.group.index}:${opt.skill.activeIndex}`}
@@ -1302,6 +1338,18 @@ export function StatsPanel({
                 {ws2Count} / {maxWs}
               </div>
             </div>
+            {hasThirdWeaponSet && (
+              <div
+                className={`col-span-2 bg-[#171A15] border p-2 ${
+                  ws3Count > maxWs ? 'border-[#FF3B30]' : 'border-[#1C4761]'
+                }`}
+              >
+                <div className="text-[10px] text-[#8E9587]">三号手 (蓝)</div>
+                <div className="text-sm font-semibold text-[#38BDF8] mt-0.5">
+                  {ws3Count} / {maxWs}
+                </div>
+              </div>
+            )}
           </div>
         </section>
       </div>

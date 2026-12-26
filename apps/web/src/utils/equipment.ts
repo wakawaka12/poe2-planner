@@ -28,7 +28,13 @@ export const SLOT_LABELS_ZH: Record<string, string> = {
 export const EXTRA_SLOT_LABELS_ZH: Record<string, string> = {
   'Ring 3': '戒指 3 (額外戒位)',
   'Weapon 1 Set 3': '主手武器 (武器集 3)',
-  'Weapon 2 Set 3': '副手 / 盾牌 (武器集 3)'
+  'Weapon 2 Set 3': '副手 / 盾牌 (武器集 3)',
+  "Prospero's Coin 1": '普羅斯佩羅硬幣 1',
+  "Prospero's Coin 2": '普羅斯佩羅硬幣 2',
+  'Arm 1': '超然右臂 (Arm 1)',
+  'Arm 2': '超然左臂 (Arm 2)',
+  'Leg 1': '超然右腿 (Leg 1)',
+  'Leg 2': '超然左腿 (Leg 2)'
 };
 
 export const RARITY_LABELS_ZH: Record<string, string> = {
@@ -162,11 +168,13 @@ export function pickBestTargetSlot(
   }
 
   const rawSuggested = parsed.suggestedSlots ?? (parsed.primarySlot ? [parsed.primarySlot] : []);
-  const availableSlots = rawSuggested.filter(
-    (s) =>
-      (s !== 'Ring 3' || hasThirdRing) &&
-      ((s !== 'Weapon 1 Set 3' && s !== 'Weapon 2 Set 3') || hasThirdWeaponSet)
-  );
+  const availableSlots = rawSuggested.filter((s) => {
+    if (s === 'Ring 3') return hasThirdRing;
+    if (s === 'Weapon 1 Set 3' || s === 'Weapon 2 Set 3') return hasThirdWeaponSet;
+    if (s.startsWith("Prospero's Coin")) return slotMap.has(s);
+    if (s === 'Arm 1' || s === 'Arm 2' || s === 'Leg 1' || s === 'Leg 2') return slotMap.has(s);
+    return true;
+  });
 
   if (availableSlots.length === 0) {
     return { targetSlot: currentSlot || null, availableSlots: [], autoSwitched: false };

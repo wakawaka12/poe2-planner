@@ -1037,12 +1037,16 @@ local function extract_build_state()
   if build and build.itemsTab and build.itemsTab.orderedSlots then
     local modDB = build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.modDB
     local hasThirdRing = modDB and modDB:Flag(nil, "AdditionalRingSlot") or false
+    local hasProsperosCoins = modDB and modDB:Flag(nil, "EnableProsperosCoins") or false
     for _, slot in ipairs(build.itemsTab.orderedSlots) do
       if not slot.nodeId and slot.slotName and not slot.slotName:find("Socket", 1, true) then
         local itemId = tonumber(slot.selItemId) or 0
         local isLimbSlot = slot.slotName:match("^Arm ") or slot.slotName:match("^Leg ")
+        local isCoinSlot = slot.slotName:match("^Prospero's Coin")
         local includeSlot = true
         if isLimbSlot and itemId == 0 then
+          includeSlot = false
+        elseif isCoinSlot and itemId == 0 and not hasProsperosCoins then
           includeSlot = false
         elseif slot.slotName == "Ring 3" and itemId == 0 and not hasThirdRing then
           includeSlot = false

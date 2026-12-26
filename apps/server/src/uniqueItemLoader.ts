@@ -53,6 +53,11 @@ function resolveValidSlots(
       return { category: 'ring', validSlots: ['Ring 1', 'Ring 2', 'Ring 3'] };
     case 'belt':
       return { category: 'belt', validSlots: ['Belt'] };
+    case 'coin':
+      return {
+        category: "prospero's coin",
+        validSlots: ["Prospero's Coin 1", "Prospero's Coin 2"]
+      };
     case 'shield':
     case 'focus':
     case 'quiver':

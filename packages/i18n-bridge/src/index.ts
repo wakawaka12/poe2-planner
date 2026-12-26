@@ -527,7 +527,12 @@ const ITEM_CLASS_ZH_TO_EN: Record<string, string> = {
   珠寶: 'Jewels',
   生命藥劑: 'Life Flasks',
   魔力藥劑: 'Mana Flasks',
-  護符: 'Charms'
+  護符: 'Charms',
+  魔符: 'Talismans',
+  小圓盾: 'Bucklers',
+  陷阱工具: 'Trap Tools',
+  普羅斯佩羅硬幣: "Prospero's Coin",
+  超然肢體: 'Transcendent Limb'
 };
 
 const ITEM_CLASS_EN_TO_ZH: Record<string, string> = (() => {
@@ -648,6 +653,18 @@ export function resolveSlotsFromItemClass(itemClassEn: string): {
   }
   if (low === 'charms' || low === 'charm') {
     return { slots: ['Charm 1', 'Charm 2', 'Charm 3'], isJewel: false };
+  }
+  if (low === "prospero's coin" || low === "prospero's coins") {
+    return { slots: ["Prospero's Coin 1", "Prospero's Coin 2"], isJewel: false };
+  }
+  if (low === 'transcendent arm') {
+    return { slots: ['Arm 1', 'Arm 2'], isJewel: false };
+  }
+  if (low === 'transcendent leg') {
+    return { slots: ['Leg 1', 'Leg 2'], isJewel: false };
+  }
+  if (low === 'transcendent limb') {
+    return { slots: ['Arm 1', 'Arm 2', 'Leg 1', 'Leg 2'], isJewel: false };
   }
   if (OFFHAND_BASE_TYPES.has(low)) {
     return { slots: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'], isJewel: false };
