@@ -650,14 +650,14 @@ export function resolveSlotsFromItemClass(itemClassEn: string): {
     return { slots: ['Charm 1', 'Charm 2', 'Charm 3'], isJewel: false };
   }
   if (OFFHAND_BASE_TYPES.has(low)) {
-    return { slots: ['Weapon 2', 'Weapon 2 Swap'], isJewel: false };
+    return { slots: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'], isJewel: false };
   }
   if (TWO_HAND_WEAPON_BASE_TYPES.has(low)) {
-    return { slots: ['Weapon 1', 'Weapon 1 Swap'], isJewel: false };
+    return { slots: ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3'], isJewel: false };
   }
   if (ONE_HAND_WEAPON_BASE_TYPES.has(low)) {
     return {
-      slots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'],
+      slots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'],
       isJewel: false
     };
   }

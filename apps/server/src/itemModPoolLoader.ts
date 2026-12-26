@@ -238,10 +238,10 @@ function resolveValidSlotsForBase(
     return ['Flask 1', 'Flask 2'];
   }
   if (tagSet.has('twohand')) {
-    return ['Weapon 1', 'Weapon 1 Swap'];
+    return ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3'];
   }
   if (tagSet.has('onehand')) {
-    return ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'];
+    return ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'];
   }
   return resolveSlotsFromItemClass(itemType).slots;
 }

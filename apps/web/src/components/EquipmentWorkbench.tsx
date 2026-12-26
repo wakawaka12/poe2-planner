@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -138,7 +138,7 @@ export function EquipmentWorkbench({
   onOpenJewelSocket
 }: EquipmentWorkbenchProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
-  const [weaponSet, setWeaponSet] = useState<1 | 2>(1);
+  const [weaponSet, setWeaponSet] = useState<1 | 2 | 3>(1);
   const [mobilePane, setMobilePane] = useState<'doll' | 'inspector'>('doll');
   const [selectedSlot, setSelectedSlot] = useState<string>('Body Armour');
   const [inspectorTab, setInspectorTab] = useState<'detail' | 'uniques' | 'paste' | 'craft'>('detail');
@@ -179,17 +179,48 @@ export function EquipmentWorkbench({
   const activeSlotState = slotMap.get(selectedSlot);
   const hoveredSlotState = hoveredSlotName ? slotMap.get(hoveredSlotName) : undefined;
   const hasThirdRing = slotMap.has('Ring 3');
+  const hasThirdWeaponSet =
+    (buildState?.weaponSetCount ?? 2) >= 3 ||
+    slotMap.has('Weapon 1 Set 3') ||
+    slotMap.has('Weapon 2 Set 3');
+  const defaultWeaponSet: 1 | 2 | 3 =
+    buildState?.defaultWeaponSet ?? (buildState?.useSecondWeaponSet ? 2 : 1);
 
-  const mainHandSlotName = weaponSet === 1 ? 'Weapon 1' : 'Weapon 1 Swap';
-  const offHandSlotName = weaponSet === 1 ? 'Weapon 2' : 'Weapon 2 Swap';
+  const mainHandSlotName =
+    weaponSet === 1 ? 'Weapon 1' : weaponSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1 Set 3';
+  const offHandSlotName =
+    weaponSet === 1 ? 'Weapon 2' : weaponSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2 Set 3';
 
-  const handleSwitchWeaponSet = (nextSet: 1 | 2) => {
+  useEffect(() => {
+    if (!hasThirdWeaponSet && weaponSet === 3) {
+      setWeaponSet(1);
+      setSelectedSlot((cur) => {
+        if (cur === 'Weapon 1 Set 3') return 'Weapon 1';
+        if (cur === 'Weapon 2 Set 3') return 'Weapon 2';
+        return cur;
+      });
+    }
+  }, [hasThirdWeaponSet, weaponSet]);
+
+  const handleSwitchWeaponSet = (nextSet: 1 | 2 | 3) => {
     setWeaponSet(nextSet);
     setEditingSocketIdx(null);
-    if (selectedSlot === 'Weapon 1' || selectedSlot === 'Weapon 1 Swap') {
-      setSelectedSlot(nextSet === 1 ? 'Weapon 1' : 'Weapon 1 Swap');
-    } else if (selectedSlot === 'Weapon 2' || selectedSlot === 'Weapon 2 Swap') {
-      setSelectedSlot(nextSet === 1 ? 'Weapon 2' : 'Weapon 2 Swap');
+    if (
+      selectedSlot === 'Weapon 1' ||
+      selectedSlot === 'Weapon 1 Swap' ||
+      selectedSlot === 'Weapon 1 Set 3'
+    ) {
+      setSelectedSlot(
+        nextSet === 1 ? 'Weapon 1' : nextSet === 2 ? 'Weapon 1 Swap' : 'Weapon 1 Set 3'
+      );
+    } else if (
+      selectedSlot === 'Weapon 2' ||
+      selectedSlot === 'Weapon 2 Swap' ||
+      selectedSlot === 'Weapon 2 Set 3'
+    ) {
+      setSelectedSlot(
+        nextSet === 1 ? 'Weapon 2' : nextSet === 2 ? 'Weapon 2 Swap' : 'Weapon 2 Set 3'
+      );
     }
   };
 
@@ -201,6 +232,7 @@ export function EquipmentWorkbench({
     setCompareState(null);
     if (slotName === 'Weapon 1' || slotName === 'Weapon 2') setWeaponSet(1);
     if (slotName === 'Weapon 1 Swap' || slotName === 'Weapon 2 Swap') setWeaponSet(2);
+    if (slotName === 'Weapon 1 Set 3' || slotName === 'Weapon 2 Set 3') setWeaponSet(3);
   };
 
   const handleCompareCandidate = async (title: string, rawText: string) => {
@@ -278,7 +310,8 @@ export function EquipmentWorkbench({
         selectedSlot,
         weaponSet,
         slotMap,
-        hasThirdRing
+        hasThirdRing,
+        hasThirdWeaponSet
       );
       if (parsed.isJewel) {
         setSlotDetectNote('检测到这是珠宝，请切回天赋树视图点击空珠宝孔进行镶嵌。');
@@ -492,20 +525,34 @@ export function EquipmentWorkbench({
               >
                 二号手 II
               </button>
+              {hasThirdWeaponSet && (
+                <button
+                  type="button"
+                  onClick={() => handleSwitchWeaponSet(3)}
+                  title="决斗者升华「Manifold Master」解锁的第三套武器"
+                  className={`px-2 py-1 border-l border-[#252922] cursor-pointer ${
+                    weaponSet === 3
+                      ? 'bg-[#38BDF8] text-[#0B0C0A] font-semibold'
+                      : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                  }`}
+                >
+                  三号手 III
+                </button>
+              )}
             </div>
             {buildState && (
               <button
                 type="button"
-                disabled={loading || (buildState.useSecondWeaponSet ? 2 : 1) === weaponSet}
+                disabled={loading || defaultWeaponSet === weaponSet}
                 onClick={() => onMutate({ activeWeaponSet: weaponSet })}
                 title="将当前查看的武器集设为“通用”技能默认手持套装并重算"
                 className={`px-2 py-1 border text-[10px] cursor-pointer ${
-                  (buildState.useSecondWeaponSet ? 2 : 1) === weaponSet
+                  defaultWeaponSet === weaponSet
                     ? 'border-[#FFB800]/60 bg-[#221D10] text-[#FFB800] cursor-default'
                     : 'border-[#363C31] bg-[#171A15] text-[#8E9587] hover:text-[#FFB800] hover:border-[#FFB800]'
                 }`}
               >
-                {(buildState.useSecondWeaponSet ? 2 : 1) === weaponSet
+                {defaultWeaponSet === weaponSet
                   ? '默认手持'
                   : '设为默认手持'}
               </button>
@@ -519,14 +566,14 @@ export function EquipmentWorkbench({
             {/* 主手武器：第1列 1-6行 */}
             {renderDollSlot(
               mainHandSlotName,
-              weaponSet === 1 ? '主手 I' : '主手 II',
+              weaponSet === 1 ? '主手 I' : weaponSet === 2 ? '主手 II' : '主手 III',
               'col-start-1 row-start-1 row-span-6'
             )}
 
             {/* 副手/盾牌：第5列 1-6行 */}
             {renderDollSlot(
               offHandSlotName,
-              weaponSet === 1 ? '副手 I' : '副手 II',
+              weaponSet === 1 ? '副手 I' : weaponSet === 2 ? '副手 II' : '副手 III',
               'col-start-5 row-start-1 row-span-6'
             )}
 

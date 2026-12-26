@@ -8,8 +8,8 @@ export function findShortestPathToNode(
   allocatedSet: Set<number>,
   targetId: number,
   nodeById: Map<number, TreeNodeView>,
-  activeWeaponSet: 0 | 1 | 2,
-  weaponSetMap: Map<number, 1 | 2>,
+  activeWeaponSet: 0 | 1 | 2 | 3,
+  weaponSetMap: Map<number, 1 | 2 | 3>,
   disconnectedAllowedSet?: Set<number>
 ): number[] {
   if (allocatedSet.has(targetId)) return [];

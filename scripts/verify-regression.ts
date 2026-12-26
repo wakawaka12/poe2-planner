@@ -371,6 +371,62 @@ async function main() {
       `[PASS 8] 珠宝半径数据导出通过 (FromNothing Keystone=${fnJewel.fromNothingKeystones![0].name}, Ring=${metaJewel.radiusInner}~${metaJewel.radiusOuter})`
     );
 
+    // 9. 决斗者 Master at Arms (#50042 Manifold Master) 第三套武器全链路校验
+    const duelistBase = await pool.mutateAndEvaluate(BLANK_XML, {
+      className: 'Duelist',
+      ascendClassName: 'Master at Arms',
+      tree: { nodes: [50986, 59915, 62386, 34463, 50042] }
+    });
+    assert.equal(duelistBase.ok, true);
+    assert.equal(
+      duelistBase.state?.weaponSetCount,
+      3,
+      `点亮 Manifold Master (#50042) 后 weaponSetCount 应为 3，实际为 ${duelistBase.state?.weaponSetCount}`
+    );
+    const ws3MainSlot = duelistBase.state?.items.find((i) => i.slotName === 'Weapon 1 Set 3');
+    const ws3OffSlot = duelistBase.state?.items.find((i) => i.slotName === 'Weapon 2 Set 3');
+    assert(ws3MainSlot && ws3OffSlot, '解锁第三套武器后应导出 Weapon 1 Set 3 和 Weapon 2 Set 3 槽位');
+
+    const duelistWs3 = await pool.mutateAndEvaluate(duelistBase.xml!, {
+      tree: {
+        nodes: [50986, 59915, 62386, 34463, 50042],
+        weaponSet1Nodes: [],
+        weaponSet2Nodes: [],
+        weaponSet3Nodes: [59915]
+      },
+      activeWeaponSet: 3,
+      equipItem: {
+        slotName: 'Weapon 1 Set 3',
+        rawText: 'Rarity: RARE\nTest Greatsword\nCrude Bow\nImplicits: 0'
+      },
+      setSkillWeaponSet: {
+        groupIndex: 1,
+        set1: false,
+        set2: false,
+        set3: true
+      }
+    });
+    assert.equal(duelistWs3.ok, true);
+    assert.equal(duelistWs3.state?.defaultWeaponSet, 3, 'defaultWeaponSet 应切换为 3');
+    assert.equal(duelistWs3.state?.activeWeaponSet, 3, 'activeWeaponSet 应切换为 3');
+    assert(
+      duelistWs3.state?.tree.weaponSet3Nodes?.includes(59915),
+      'weaponSet3Nodes 应包含节点 59915'
+    );
+    assert.equal(
+      duelistWs3.state?.tree.passivePoints?.weaponSet3Used,
+      1,
+      'weaponSet3Used 应为 1'
+    );
+    const equippedWs3 = duelistWs3.state?.items.find((i) => i.slotName === 'Weapon 1 Set 3');
+    assert(equippedWs3 && equippedWs3.id > 0, 'Weapon 1 Set 3 应成功装备武器');
+    const boundGroup = duelistWs3.state?.skills.find((g) => g.index === 1);
+    assert(
+      boundGroup && boundGroup.set1 === false && boundGroup.set2 === false && boundGroup.set3 === true,
+      `技能组应成功绑定到三号手 (实际: set1=${boundGroup?.set1}, set2=${boundGroup?.set2}, set3=${boundGroup?.set3})`
+    );
+    console.log('[PASS 9] 决斗者 Master at Arms 第三套武器 (槽位/画笔/默认手持/技能绑定) 全链路校验通过');
+
     console.log('ALL REGRESSION CHECKS PASSED!');
   } finally {
     await pool.close();

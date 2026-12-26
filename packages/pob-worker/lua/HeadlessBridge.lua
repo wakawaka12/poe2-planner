@@ -652,6 +652,7 @@ local function extract_build_state()
   local nodes = json_array({})
   local ws1 = json_array({})
   local ws2 = json_array({})
+  local ws3 = json_array({})
   local alternateStartNodes = json_array({})
   local disconnectedAllowedNodes = json_array({})
   local freeAllocatedNodes = json_array({})
@@ -681,6 +682,8 @@ local function extract_build_state()
           table.insert(ws1, id)
         elseif mode == 2 then
           table.insert(ws2, id)
+        elseif mode == 3 then
+          table.insert(ws3, id)
         end
         local hasLeap = node.intuitiveLeapLikesAffecting and #node.intuitiveLeapLikesAffecting > 0
         if (hasLeap or node.connectedToStart == false) and not isoSeen[id] then
@@ -707,14 +710,16 @@ local function extract_build_state()
     table.sort(nodes)
     table.sort(ws1)
     table.sort(ws2)
+    table.sort(ws3)
     table.sort(alternateStartNodes)
     table.sort(disconnectedAllowedNodes)
     table.sort(freeAllocatedNodes)
   end
 
-  local pointsUsed, ascUsed, secondaryAscUsed, _, ws1Used, ws2Used = 0, 0, 0, 0, 0, 0
+  local pointsUsed, ascUsed, secondaryAscUsed, _, ws1Used, ws2Used, ws3Used = 0, 0, 0, 0, 0, 0, 0
   if spec and spec.CountAllocNodes then
-    pointsUsed, ascUsed, secondaryAscUsed, _, ws1Used, ws2Used = spec:CountAllocNodes()
+    pointsUsed, ascUsed, secondaryAscUsed, _, ws1Used, ws2Used, ws3Used = spec:CountAllocNodes()
+    ws3Used = ws3Used or 0
   end
   local mainOut = (build and build.calcsTab and build.calcsTab.mainOutput) or {}
   local charLv = (build and tonumber(build.characterLevel)) or 1
@@ -722,8 +727,8 @@ local function extract_build_state()
   if questPointsMax <= 0 then questPointsMax = 24 end
   local extraPoints = math.floor(num(mainOut.ExtraPoints))
   local extraWeaponSetPoints = math.floor(num(mainOut.PassivePointsToWeaponSetPoints))
-  local regularUsed = math.max(0, pointsUsed - math.min(ws1Used, ws2Used))
-  local sharedUsed = math.max(0, pointsUsed - ws1Used - ws2Used)
+  local sharedUsed = math.max(0, pointsUsed - ws1Used - ws2Used - ws3Used)
+  local regularUsed = sharedUsed + math.max(ws1Used, ws2Used, ws3Used)
   local maxRegularPoints = math.max(0, (charLv - 1) + questPointsMax + extraPoints)
   local maxWeaponSetPoints = questPointsMax + extraWeaponSetPoints
   local passivePoints = {
@@ -731,6 +736,7 @@ local function extract_build_state()
     sharedUsed = sharedUsed,
     weaponSet1Used = ws1Used,
     weaponSet2Used = ws2Used,
+    weaponSet3Used = ws3Used,
     ascUsed = ascUsed,
     secondaryAscUsed = secondaryAscUsed,
     questPointsMax = questPointsMax,
@@ -741,9 +747,16 @@ local function extract_build_state()
     maxAscPoints = 8,
   }
 
-  local useSecondWs = (build and build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet == true) or false
+  local modDB = build and build.calcsTab and build.calcsTab.mainEnv and build.calcsTab.mainEnv.modDB
+  local defaultWs = (build and build.itemsTab and build.itemsTab.activeItemSet and tonumber(build.itemsTab.activeItemSet.weaponSet))
+    or ((build and build.itemsTab and build.itemsTab.activeItemSet and build.itemsTab.activeItemSet.useSecondWeaponSet == true) and 2 or 1)
+  local useSecondWs = (defaultWs == 2)
   local activeWs = (build and build.calcsTab and build.calcsTab.mainEnv and tonumber(build.calcsTab.mainEnv.weaponSet))
-    or (useSecondWs and 2 or 1)
+    or defaultWs
+  local weaponSetCount = (build and build.itemsTab and build.itemsTab.GetWeaponSetCount and build.itemsTab:GetWeaponSetCount(modDB)) or 2
+  if ws3Used > 0 or defaultWs == 3 or activeWs == 3 then
+    weaponSetCount = 3
+  end
 
   local function extract_granted_effect_text(ge, gemData, level, quality)
     local desc = (ge and type(ge.description) == "string") and ge.description or ""
@@ -993,6 +1006,7 @@ local function extract_build_state()
         local wsForcedBoth = group.forcedBoth == true
         local groupSet1 = group.set1 ~= false
         local groupSet2 = group.set2 ~= false
+        local groupSet3 = group.set3 ~= false
         local groupActiveWs = tonumber(group.usingSkillSet)
           or (build.skillsTab.GetSocketGroupWeaponSet and build.skillsTab:GetSocketGroupWeaponSet(group))
           or activeWs
@@ -1006,6 +1020,7 @@ local function extract_build_state()
           source = group.source or "",
           set1 = groupSet1,
           set2 = groupSet2,
+          set3 = groupSet3,
           weaponSetLocked = wsLocked,
           weaponSetForcedBoth = wsForcedBoth,
           activeWeaponSet = groupActiveWs,
@@ -1030,6 +1045,8 @@ local function extract_build_state()
         if isLimbSlot and itemId == 0 then
           includeSlot = false
         elseif slot.slotName == "Ring 3" and itemId == 0 and not hasThirdRing then
+          includeSlot = false
+        elseif (slot.slotName == "Weapon 1 Set 3" or slot.slotName == "Weapon 2 Set 3") and itemId == 0 and weaponSetCount < 3 then
           includeSlot = false
         end
         if includeSlot then
@@ -1219,6 +1236,8 @@ local function extract_build_state()
     level = (build and build.characterLevel) or 1,
     mainSocketGroup = (build and tonumber(build.mainSocketGroup)) or 1,
     activeWeaponSet = activeWs,
+    defaultWeaponSet = defaultWs,
+    weaponSetCount = weaponSetCount,
     useSecondWeaponSet = useSecondWs,
     currentAnointName = currentAnointName,
     config = configState,
@@ -1226,6 +1245,7 @@ local function extract_build_state()
       nodes = nodes,
       weaponSet1Nodes = ws1,
       weaponSet2Nodes = ws2,
+      weaponSet3Nodes = ws3,
       alternateStartNodes = alternateStartNodes,
       disconnectedAllowedNodes = disconnectedAllowedNodes,
       freeAllocatedNodes = freeAllocatedNodes,
@@ -1343,6 +1363,9 @@ local function apply_mutations(mut)
     if mut.tree.weaponSet2Nodes then
       for _, id in ipairs(mut.tree.weaponSet2Nodes) do wsMap[tonumber(id)] = 2 end
     end
+    if mut.tree.weaponSet3Nodes then
+      for _, id in ipairs(mut.tree.weaponSet3Nodes) do wsMap[tonumber(id)] = 3 end
+    end
     for _, rawId in ipairs(mut.tree.nodes) do
       local id = tonumber(rawId)
       local node = id and spec.nodes[id]
@@ -1365,12 +1388,20 @@ local function apply_mutations(mut)
       if not locked and not g.forcedBoth then
         local s1 = mut.setSkillWeaponSet.set1 == true
         local s2 = mut.setSkillWeaponSet.set2 == true
-        if not s1 and not s2 then
+        local s3
+        if mut.setSkillWeaponSet.set3 ~= nil then
+          s3 = mut.setSkillWeaponSet.set3 == true
+        else
+          s3 = (s1 and s2)
+        end
+        if not s1 and not s2 and not s3 then
           s1 = true
           s2 = true
+          s3 = true
         end
         g.set1 = s1
         g.set2 = s2
+        g.set3 = s3
         build.skillsTab:ProcessSocketGroup(g)
       end
     end
@@ -1422,8 +1453,9 @@ local function apply_mutations(mut)
     end
   end
 
-  if mut.activeWeaponSet == 1 or mut.activeWeaponSet == 2 then
+  if mut.activeWeaponSet == 1 or mut.activeWeaponSet == 2 or mut.activeWeaponSet == 3 then
     if build.itemsTab and build.itemsTab.activeItemSet then
+      build.itemsTab.activeItemSet.weaponSet = mut.activeWeaponSet
       build.itemsTab.activeItemSet.useSecondWeaponSet = (mut.activeWeaponSet == 2)
       build.itemsTab:PopulateSlots()
     end
@@ -1492,6 +1524,7 @@ local function apply_mutations(mut)
       enabled = true,
       set1 = true,
       set2 = true,
+      set3 = true,
       mainActiveSkill = 1,
       gemList = {
         {

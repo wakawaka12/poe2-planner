@@ -837,7 +837,8 @@ export function App() {
       tree: {
         nodes: [...pruned],
         weaponSet1Nodes: calc.state.tree.weaponSet1Nodes.filter((id) => pruned.has(id)),
-        weaponSet2Nodes: calc.state.tree.weaponSet2Nodes.filter((id) => pruned.has(id))
+        weaponSet2Nodes: calc.state.tree.weaponSet2Nodes.filter((id) => pruned.has(id)),
+        weaponSet3Nodes: (calc.state.tree.weaponSet3Nodes ?? []).filter((id) => pruned.has(id))
       }
     });
   };

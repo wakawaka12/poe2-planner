@@ -37,10 +37,11 @@ import {
 } from '../utils/passivePoints';
 import { findShortestPathToNode, pruneDisconnectedNodes } from '../utils/treeGraph';
 
-// 与 PoE2 游戏内及 PoB2 一致的武器套装配色：共用金、一号手红、二号手绿
+// 与 PoE2 游戏内及 PoB2 一致的武器套装配色：共用金、一号手红、二号手绿、三号手蓝
 const WS_SHARED_COLOR = '#FFB800';
 const WS1_COLOR = '#FF3B30';
 const WS2_COLOR = '#00E676';
+const WS3_COLOR = '#38BDF8';
 
 // PoB2 0.26.0 (1_0) 珠宝范围半径（已乘 PassiveTreeJewelDistanceMultiplier = 0.84）
 const JEWEL_RADIUS_PRESETS = [
@@ -64,7 +65,7 @@ interface PassiveTreeCanvasProps {
   onOpenJewelSocket: (nodeId: number) => void;
 }
 
-type WeaponSetBrush = 0 | 1 | 2;
+type WeaponSetBrush = 0 | 1 | 2 | 3;
 
 function resolveNodeDisplay(
   node: TreeNodeView,
@@ -231,10 +232,21 @@ export function PassiveTreeCanvas({
     [buildState]
   );
 
+  const hasThirdWeaponSet =
+    (buildState?.weaponSetCount ?? 2) >= 3 ||
+    (buildState?.tree.weaponSet3Nodes?.length ?? 0) > 0;
+
+  useEffect(() => {
+    if (!hasThirdWeaponSet && brush === 3) {
+      setBrush(0);
+    }
+  }, [hasThirdWeaponSet, brush]);
+
   const weaponSetMap = useMemo(() => {
-    const map = new Map<number, 1 | 2>();
+    const map = new Map<number, 1 | 2 | 3>();
     for (const id of buildState?.tree.weaponSet1Nodes ?? []) map.set(id, 1);
     for (const id of buildState?.tree.weaponSet2Nodes ?? []) map.set(id, 2);
+    for (const id of buildState?.tree.weaponSet3Nodes ?? []) map.set(id, 3);
     return map;
   }, [buildState]);
 
@@ -246,6 +258,11 @@ export function PassiveTreeCanvas({
   const ws2Set = useMemo(
     () => new Set<number>(buildState?.tree.weaponSet2Nodes ?? []),
     [buildState?.tree.weaponSet2Nodes]
+  );
+
+  const ws3Set = useMemo(
+    () => new Set<number>(buildState?.tree.weaponSet3Nodes ?? []),
+    [buildState?.tree.weaponSet3Nodes]
   );
 
   const freeAllocatedSet = useMemo(
@@ -274,9 +291,10 @@ export function PassiveTreeCanvas({
       ws1Set,
       ws2Set,
       nodeById,
-      budgetOptions
+      budgetOptions,
+      ws3Set
     );
-  }, [buildState?.tree.passivePoints, allocatedSet, ws1Set, ws2Set, nodeById, budgetOptions]);
+  }, [buildState?.tree.passivePoints, allocatedSet, ws1Set, ws2Set, ws3Set, nodeById, budgetOptions]);
 
   const jewelByNodeId = useMemo(() => {
     const map = new Map<number, SocketedJewelState>();
@@ -498,23 +516,25 @@ export function PassiveTreeCanvas({
 
   const hoverValidation = useMemo(() => {
     if (hoverPath.length === 0 || !buildState) return { ok: true as const };
-    const { nextAllocated, nextWs1, nextWs2 } = simulatePathAllocation(
+    const { nextAllocated, nextWs1, nextWs2, nextWs3 } = simulatePathAllocation(
       allocatedSet,
       ws1Set,
       ws2Set,
       hoverPath,
       brush,
-      nodeById
+      nodeById,
+      ws3Set
     );
     const nextBudget = computePassivePointBudget(
       nextAllocated,
       nextWs1,
       nextWs2,
       nodeById,
-      budgetOptions
+      budgetOptions,
+      nextWs3
     );
     return validatePassiveAllocation(currentBudget, nextBudget, buildState.level);
-  }, [hoverPath, buildState, allocatedSet, ws1Set, ws2Set, brush, nodeById, budgetOptions, currentBudget]);
+  }, [hoverPath, buildState, allocatedSet, ws1Set, ws2Set, ws3Set, brush, nodeById, budgetOptions, currentBudget]);
 
   const centerOnWorld = useCallback((wx: number, wy: number, targetScale?: number) => {
     const canvas = canvasRef.current;
@@ -760,10 +780,17 @@ export function PassiveTreeCanvas({
 
         const ma = weaponSetMap.get(a) ?? 0;
         const mb = weaponSetMap.get(b) ?? 0;
-        const mode = ma === 2 || mb === 2 ? 2 : ma === 1 || mb === 1 ? 1 : 0;
+        const mode =
+          ma === 3 || mb === 3 ? 3 : ma === 2 || mb === 2 ? 2 : ma === 1 || mb === 1 ? 1 : 0;
 
         ctx.strokeStyle =
-          mode === 1 ? WS1_COLOR : mode === 2 ? WS2_COLOR : WS_SHARED_COLOR;
+          mode === 1
+            ? WS1_COLOR
+            : mode === 2
+              ? WS2_COLOR
+              : mode === 3
+                ? WS3_COLOR
+                : WS_SHARED_COLOR;
         ctx.lineWidth = Math.max(1.8, Math.min(7, 16 * cam.scale));
         ctx.beginPath();
         ctx.moveTo(toScreenX(na.x), toScreenY(na.y));
@@ -781,7 +808,9 @@ export function PassiveTreeCanvas({
             ? WS1_COLOR
             : brush === 2
               ? WS2_COLOR
-              : WS_SHARED_COLOR;
+              : brush === 3
+                ? WS3_COLOR
+                : WS_SHARED_COLOR;
         ctx.lineWidth = Math.max(1.6, Math.min(6, 14 * cam.scale));
         for (const pid of hoverPath) {
           const pn = nodeById.get(pid);
@@ -920,7 +949,13 @@ export function PassiveTreeCanvas({
             ctx.lineWidth = ringWidth + 0.8;
           } else if (isAlloc) {
             ctx.strokeStyle =
-              wsMode === 1 ? WS1_COLOR : wsMode === 2 ? WS2_COLOR : WS_SHARED_COLOR;
+              wsMode === 1
+                ? WS1_COLOR
+                : wsMode === 2
+                  ? WS2_COLOR
+                  : wsMode === 3
+                    ? WS3_COLOR
+                    : WS_SHARED_COLOR;
             ctx.lineWidth = n.isKeystone || n.isNotable ? ringWidth + 0.6 : ringWidth;
           } else if (isPath) {
             ctx.strokeStyle = !hoverValidation.ok
@@ -929,7 +964,9 @@ export function PassiveTreeCanvas({
                 ? WS1_COLOR
                 : brush === 2
                   ? WS2_COLOR
-                  : WS_SHARED_COLOR;
+                  : brush === 3
+                    ? WS3_COLOR
+                    : WS_SHARED_COLOR;
             ctx.lineWidth = ringWidth;
           } else {
             ctx.strokeStyle = n.isKeystone
@@ -964,7 +1001,9 @@ export function PassiveTreeCanvas({
                 ? WS1_COLOR
                 : wsMode === 2
                   ? WS2_COLOR
-                  : WS_SHARED_COLOR;
+                  : wsMode === 3
+                    ? WS3_COLOR
+                    : WS_SHARED_COLOR;
           ctx.fill();
           ctx.strokeStyle = n.isJewelSocket && !hasJewelItem ? WS_SHARED_COLOR : '#0B0C0A';
           ctx.lineWidth = n.isJewelSocket && !hasJewelItem ? 1.8 : 1;
@@ -978,7 +1017,9 @@ export function PassiveTreeCanvas({
               ? WS1_COLOR
               : brush === 2
                 ? WS2_COLOR
-                : WS_SHARED_COLOR;
+                : brush === 3
+                  ? WS3_COLOR
+                  : WS_SHARED_COLOR;
           ctx.lineWidth = 1.5;
           ctx.stroke();
         } else {
@@ -1124,6 +1165,7 @@ export function PassiveTreeCanvas({
     const nextAllocated = new Set(allocatedSet);
     const nextWs1 = new Set(buildState.tree.weaponSet1Nodes);
     const nextWs2 = new Set(buildState.tree.weaponSet2Nodes);
+    const nextWs3 = new Set(buildState.tree.weaponSet3Nodes ?? []);
 
     if (nextAllocated.has(node.id)) {
       if (node.isJewelSocket) {
@@ -1140,7 +1182,8 @@ export function PassiveTreeCanvas({
         tree: {
           nodes: finalNodes,
           weaponSet1Nodes: [...nextWs1].filter((id) => pruned.has(id)),
-          weaponSet2Nodes: [...nextWs2].filter((id) => pruned.has(id))
+          weaponSet2Nodes: [...nextWs2].filter((id) => pruned.has(id)),
+          weaponSet3Nodes: [...nextWs3].filter((id) => pruned.has(id))
         }
       });
     } else {
@@ -1162,14 +1205,16 @@ export function PassiveTreeCanvas({
         nextWs2,
         path,
         brush,
-        nodeById
+        nodeById,
+        nextWs3
       );
       const nextBudget = computePassivePointBudget(
         sim.nextAllocated,
         sim.nextWs1,
         sim.nextWs2,
         nodeById,
-        budgetOptions
+        budgetOptions,
+        sim.nextWs3
       );
       const validation = validatePassiveAllocation(
         currentBudget,
@@ -1186,7 +1231,8 @@ export function PassiveTreeCanvas({
         tree: {
           nodes: [...sim.nextAllocated],
           weaponSet1Nodes: [...sim.nextWs1],
-          weaponSet2Nodes: [...sim.nextWs2]
+          weaponSet2Nodes: [...sim.nextWs2],
+          weaponSet3Nodes: [...sim.nextWs3]
         }
       });
     }
@@ -1306,6 +1352,21 @@ export function PassiveTreeCanvas({
               <span className="w-2 h-2 bg-[#00E676] shrink-0" />
               二号手 ({currentBudget.weaponSet2Used}/{currentBudget.maxWeaponSetPoints})
             </button>
+            {hasThirdWeaponSet && (
+              <button
+                type="button"
+                onClick={() => setBrush(3)}
+                title="决斗者升华「Manifold Master」解锁的第三套武器天赋画笔"
+                className={`px-2 py-1.5 border-l border-[#252922] cursor-pointer flex items-center gap-1.5 whitespace-nowrap ${
+                  brush === 3
+                    ? 'bg-[#10202C] text-[#38BDF8] font-semibold'
+                    : 'text-[#8E9587] hover:text-[#E6E8E3]'
+                }`}
+              >
+                <span className="w-2 h-2 bg-[#38BDF8] shrink-0" />
+                三号手 ({currentBudget.weaponSet3Used ?? 0}/{currentBudget.maxWeaponSetPoints})
+              </button>
+            )}
           </div>
 
           <button
@@ -1372,7 +1433,9 @@ export function PassiveTreeCanvas({
               <span
                 title={`常规天赋上限 = Lv.${buildState.level} 升级(${Math.max(0, buildState.level - 1)}) + 剧情(${currentBudget.questPointsMax})${
                   currentBudget.extraPoints > 0 ? ` + 额外(${currentBudget.extraPoints})` : ''
-                }；常规已用 = 共用(${currentBudget.sharedUsed}) + max(一号手, 二号手)`}
+                }；常规已用 = 共用(${currentBudget.sharedUsed}) + max(一号手, 二号手${
+                  hasThirdWeaponSet ? ', 三号手' : ''
+                })`}
                 className={`px-1.5 py-0.5 border font-medium ${
                   currentBudget.regularUsed > currentBudget.maxRegularPoints
                     ? 'border-[#FF3B30] bg-[#241212] text-[#FF3B30]'
@@ -1409,6 +1472,19 @@ export function PassiveTreeCanvas({
               >
                 二号手 {currentBudget.weaponSet2Used}/{currentBudget.maxWeaponSetPoints}
               </span>
+
+              {hasThirdWeaponSet && (
+                <span
+                  title="三号手武器套装天赋点数（蓝）"
+                  className={`px-1.5 py-0.5 border ${
+                    (currentBudget.weaponSet3Used ?? 0) > currentBudget.maxWeaponSetPoints
+                      ? 'border-[#FF3B30] bg-[#2C1212] text-[#FF3B30] font-semibold'
+                      : 'border-[#1C4761] bg-[#0F1C26] text-[#38BDF8]'
+                  }`}
+                >
+                  三号手 {currentBudget.weaponSet3Used ?? 0}/{currentBudget.maxWeaponSetPoints}
+                </span>
+              )}
 
               <span
                 title="升华天赋点上限为 8 点"

@@ -26,7 +26,9 @@ export const SLOT_LABELS_ZH: Record<string, string> = {
 };
 
 export const EXTRA_SLOT_LABELS_ZH: Record<string, string> = {
-  'Ring 3': '戒指 3 (額外戒位)'
+  'Ring 3': '戒指 3 (額外戒位)',
+  'Weapon 1 Set 3': '主手武器 (武器集 3)',
+  'Weapon 2 Set 3': '副手 / 盾牌 (武器集 3)'
 };
 
 export const RARITY_LABELS_ZH: Record<string, string> = {
@@ -146,9 +148,10 @@ export function getSlotDisplayName(slotName: string): string {
 export function pickBestTargetSlot(
   parsed: ParsedItemResult,
   currentSlot: string,
-  weaponSet: 1 | 2,
+  weaponSet: 1 | 2 | 3,
   slotMap: Map<string, EquippedItemState>,
-  hasThirdRing: boolean
+  hasThirdRing: boolean,
+  hasThirdWeaponSet = false
 ): {
   targetSlot: string | null;
   availableSlots: string[];
@@ -160,7 +163,9 @@ export function pickBestTargetSlot(
 
   const rawSuggested = parsed.suggestedSlots ?? (parsed.primarySlot ? [parsed.primarySlot] : []);
   const availableSlots = rawSuggested.filter(
-    (s) => s !== 'Ring 3' || hasThirdRing
+    (s) =>
+      (s !== 'Ring 3' || hasThirdRing) &&
+      ((s !== 'Weapon 1 Set 3' && s !== 'Weapon 2 Set 3') || hasThirdWeaponSet)
   );
 
   if (availableSlots.length === 0) {
@@ -171,14 +176,15 @@ export function pickBestTargetSlot(
     return { targetSlot: currentSlot, availableSlots, autoSwitched: false };
   }
 
-  // 若包含武器槽位，优先遵循当前激活的武器套 (Weapon Set 1 / 2)
+  // 若包含武器槽位，优先遵循当前激活的武器套 (Weapon Set 1 / 2 / 3)
   const hasWeaponSlots = availableSlots.some((s) => s.startsWith('Weapon '));
   if (hasWeaponSlots) {
     const preferredOrder =
-      weaponSet === 2
-        ? ['Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1', 'Weapon 2']
-        : ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap'];
-    // 如果能放入主手且副手空着或是纯副手装备，按顺序选择；若主副手都可用且主手已有装备、副手空着则仍保持主手或优先空槽？通常优先当前武器套主手/唯一可用槽
+      weaponSet === 3
+        ? ['Weapon 1 Set 3', 'Weapon 2 Set 3', 'Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap']
+        : weaponSet === 2
+          ? ['Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1', 'Weapon 2', 'Weapon 1 Set 3', 'Weapon 2 Set 3']
+          : ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3'];
     const setMatched = preferredOrder.filter((s) => availableSlots.includes(s));
     if (setMatched.length > 0) {
       return { targetSlot: setMatched[0], availableSlots, autoSwitched: true };

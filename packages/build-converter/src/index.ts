@@ -789,12 +789,12 @@ function resolveClassAndAscendancy(
 function promoteWeaponSetBridges(
   roots: number[],
   allNodes: Set<number>,
-  nodeMode: Map<number, 0 | 1 | 2>,
+  nodeMode: Map<number, 0 | 1 | 2 | 3>,
   adj: Map<number, number[]>
 ): void {
   if (allNodes.size === 0 || roots.length === 0) return;
 
-  const bfsReachable = (allowed: (mode: 0 | 1 | 2) => boolean): Set<number> => {
+  const bfsReachable = (allowed: (mode: 0 | 1 | 2 | 3) => boolean): Set<number> => {
     const reached = new Set<number>(roots);
     const queue = [...roots];
     while (queue.length > 0) {
@@ -851,8 +851,8 @@ function promoteWeaponSetBridges(
     if (!promoted) break;
   }
 
-  // Pass 2: 保护 WS1 / WS2 节点不被对侧武器集节点截断
-  for (const ws of [1, 2] as const) {
+  // Pass 2: 保护 WS1 / WS2 / WS3 节点不被其他武器集节点截断
+  for (const ws of [1, 2, 3] as const) {
     for (let iter = 0; iter < allNodes.size + 1; iter++) {
       const wsReach = bfsReachable((m) => m === 0 || m === ws);
       const strandedWs: number[] = [];
@@ -953,7 +953,7 @@ export function convertBuildFileToPobXml(
 
   // 1. 先解析并合并天赋节点及武器集标记（支持 stringId 与数字节点 ID）
   const allNodes = new Set<number>();
-  const wsFlags = new Map<number, { shared: boolean; ws1: boolean; ws2: boolean }>();
+  const wsFlags = new Map<number, { shared: boolean; ws1: boolean; ws2: boolean; ws3: boolean }>();
   const unmappedPassives: string[] = [];
   let maxIntervalStart = 1;
 
@@ -1005,11 +1005,12 @@ export function convertBuildFileToPobXml(
     allNodes.add(pobId);
     let flags = wsFlags.get(pobId);
     if (!flags) {
-      flags = { shared: false, ws1: false, ws2: false };
+      flags = { shared: false, ws1: false, ws2: false, ws3: false };
       wsFlags.set(pobId, flags);
     }
     if (weaponSet === 1) flags.ws1 = true;
     else if (weaponSet === 2) flags.ws2 = true;
+    else if (weaponSet === 3) flags.ws3 = true;
     else flags.shared = true;
   }
   if (unmappedPassives.length > 0) {
@@ -1021,14 +1022,17 @@ export function convertBuildFileToPobXml(
     resolveClassAndAscendancy(parsed, passivesInput, allNodes);
 
   // 3. 合并同一节点的共用/武器集状态，并提升阻断路径的武器集桥接节点
-  const nodeMode = new Map<number, 0 | 1 | 2>();
+  const nodeMode = new Map<number, 0 | 1 | 2 | 3>();
   for (const [pobId, flags] of wsFlags.entries()) {
-    if (flags.shared || (flags.ws1 && flags.ws2)) {
+    const activeSets = (flags.ws1 ? 1 : 0) + (flags.ws2 ? 1 : 0) + (flags.ws3 ? 1 : 0);
+    if (flags.shared || activeSets > 1) {
       nodeMode.set(pobId, 0);
     } else if (flags.ws1) {
       nodeMode.set(pobId, 1);
     } else if (flags.ws2) {
       nodeMode.set(pobId, 2);
+    } else if (flags.ws3) {
+      nodeMode.set(pobId, 3);
     } else {
       nodeMode.set(pobId, 0);
     }
@@ -1328,9 +1332,11 @@ export function convertBuildFileToPobXml(
 
   const ws1Nodes = new Set<number>();
   const ws2Nodes = new Set<number>();
+  const ws3Nodes = new Set<number>();
   for (const [pobId, mode] of nodeMode.entries()) {
     if (mode === 1) ws1Nodes.add(pobId);
     else if (mode === 2) ws2Nodes.add(pobId);
+    else if (mode === 3) ws3Nodes.add(pobId);
   }
 
   // 2. 技能与辅助宝石组
@@ -1645,6 +1651,7 @@ export function convertBuildFileToPobXml(
   const nodesStr = [...allNodes].join(',');
   const ws1Str = [...ws1Nodes].join(',');
   const ws2Str = [...ws2Nodes].join(',');
+  const ws3Str = [...ws3Nodes].join(',');
 
   const ascInternalAttr = ascendInternalId
     ? ` ascendancyInternalId="${escapeXmlAttr(ascendInternalId)}"`
@@ -1661,6 +1668,8 @@ export function convertBuildFileToPobXml(
     <Spec title="Imported .build" treeVersion="1_0" classId="${classId}" classInternalId="${classId}" ascendClassId="${ascendClassId}"${ascInternalAttr} nodes="${nodesStr}">
       <WeaponSet1 nodes="${ws1Str}"/>
       <WeaponSet2 nodes="${ws2Str}"/>${
+        ws3Nodes.size > 0 ? `\n      <WeaponSet3 nodes="${ws3Str}"/>` : ''
+      }${
         socketXmlParts.length > 0
           ? `\n      <Sockets>\n${socketXmlParts.join('\n')}\n      </Sockets>`
           : ''

@@ -14,7 +14,7 @@ export interface PassiveBudgetOptions {
 
 export interface PassiveAllocationValidation {
   ok: boolean;
-  kind?: 'ws1' | 'ws2' | 'regular' | 'asc';
+  kind?: 'ws1' | 'ws2' | 'ws3' | 'regular' | 'asc';
   reason?: string;
 }
 
@@ -26,15 +26,18 @@ export function computePassivePointBudget(
   ws1Ids: Iterable<number>,
   ws2Ids: Iterable<number>,
   nodeById: Map<number, TreeNodeView>,
-  options: PassiveBudgetOptions
+  options: PassiveBudgetOptions,
+  ws3Ids: Iterable<number> = []
 ): PassivePointBudget {
   const ws1Set = ws1Ids instanceof Set ? ws1Ids : new Set(ws1Ids);
   const ws2Set = ws2Ids instanceof Set ? ws2Ids : new Set(ws2Ids);
+  const ws3Set = ws3Ids instanceof Set ? ws3Ids : new Set(ws3Ids);
   const freeSet = options.freeAllocatedSet;
 
   let sharedUsed = 0;
   let weaponSet1Used = 0;
   let weaponSet2Used = 0;
+  let weaponSet3Used = 0;
   let ascUsed = 0;
 
   for (const id of allocatedIds) {
@@ -57,6 +60,8 @@ export function computePassivePointBudget(
       weaponSet1Used += 1;
     } else if (ws2Set.has(id)) {
       weaponSet2Used += 1;
+    } else if (ws3Set.has(id)) {
+      weaponSet3Used += 1;
     } else {
       sharedUsed += 1;
     }
@@ -68,8 +73,8 @@ export function computePassivePointBudget(
   const extraWeaponSetPoints = options.extraWeaponSetPoints ?? 0;
   const maxAscPoints = Math.max(0, options.maxAscPoints ?? DEFAULT_MAX_ASC_POINTS);
 
-  // 两套武器集节点共享同一个角色常规天赋预算，取 max(ws1, ws2) 加上共用节点数
-  const regularUsed = sharedUsed + Math.max(weaponSet1Used, weaponSet2Used);
+  // 多套武器集节点共享同一个角色常规天赋预算，取 max(ws1, ws2, ws3) 加上共用节点数
+  const regularUsed = sharedUsed + Math.max(weaponSet1Used, weaponSet2Used, weaponSet3Used);
   const maxRegularPoints = Math.max(0, level - 1 + questPointsMax + extraPoints);
   const maxWeaponSetPoints = questPointsMax + extraWeaponSetPoints;
 
@@ -78,6 +83,7 @@ export function computePassivePointBudget(
     sharedUsed,
     weaponSet1Used,
     weaponSet2Used,
+    weaponSet3Used,
     ascUsed,
     secondaryAscUsed: 0,
     questPointsMax,
@@ -97,16 +103,19 @@ export function simulatePathAllocation(
   ws1Set: Set<number>,
   ws2Set: Set<number>,
   path: number[],
-  brush: 0 | 1 | 2,
-  nodeById: Map<number, TreeNodeView>
+  brush: 0 | 1 | 2 | 3,
+  nodeById: Map<number, TreeNodeView>,
+  ws3Set: Set<number> = new Set()
 ): {
   nextAllocated: Set<number>;
   nextWs1: Set<number>;
   nextWs2: Set<number>;
+  nextWs3: Set<number>;
 } {
   const nextAllocated = new Set(allocatedSet);
   const nextWs1 = new Set(ws1Set);
   const nextWs2 = new Set(ws2Set);
+  const nextWs3 = new Set(ws3Set);
 
   for (const id of path) {
     nextAllocated.add(id);
@@ -117,11 +126,13 @@ export function simulatePathAllocation(
     const mode = forceShared ? 0 : brush;
     nextWs1.delete(id);
     nextWs2.delete(id);
+    nextWs3.delete(id);
     if (mode === 1) nextWs1.add(id);
     if (mode === 2) nextWs2.add(id);
+    if (mode === 3) nextWs3.add(id);
   }
 
-  return { nextAllocated, nextWs1, nextWs2 };
+  return { nextAllocated, nextWs1, nextWs2, nextWs3 };
 }
 
 /**
@@ -152,6 +163,16 @@ export function validatePassiveAllocation(
       ok: false,
       kind: 'ws2',
       reason: `二号手（绿）天赋上限 ${next.maxWeaponSetPoints} 点（当前 ${current.weaponSet2Used}/${next.maxWeaponSetPoints}，本次需 +${next.weaponSet2Used - current.weaponSet2Used} 点）`
+    };
+  }
+
+  const nextWs3 = next.weaponSet3Used ?? 0;
+  const curWs3 = current.weaponSet3Used ?? 0;
+  if (nextWs3 > next.maxWeaponSetPoints && nextWs3 > curWs3) {
+    return {
+      ok: false,
+      kind: 'ws3',
+      reason: `三号手（蓝）天赋上限 ${next.maxWeaponSetPoints} 点（当前 ${curWs3}/${next.maxWeaponSetPoints}，本次需 +${nextWs3 - curWs3} 点）`
     };
   }
 

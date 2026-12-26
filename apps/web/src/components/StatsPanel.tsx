@@ -160,7 +160,8 @@ export function StatsPanel({
       {
         level: st.level,
         freeAllocatedSet: new Set(st.tree.freeAllocatedNodes ?? [])
-      }
+      },
+      st.tree.weaponSet3Nodes ?? []
     );
   }, [calc?.state, nodeById]);
 

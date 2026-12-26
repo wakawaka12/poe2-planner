@@ -56,12 +56,12 @@ function resolveValidSlots(
     case 'shield':
     case 'focus':
     case 'quiver':
-      return { category: cat, validSlots: ['Weapon 2', 'Weapon 2 Swap'] };
+      return { category: cat, validSlots: ['Weapon 2', 'Weapon 2 Swap', 'Weapon 2 Set 3'] };
     case 'bow':
     case 'crossbow':
     case 'staff':
     case 'talisman':
-      return { category: cat, validSlots: ['Weapon 1', 'Weapon 1 Swap'] };
+      return { category: cat, validSlots: ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3'] };
     case 'wand':
     case 'sceptre':
     case 'spear':
@@ -70,16 +70,16 @@ function resolveValidSlots(
     case 'flail':
       return {
         category: cat,
-        validSlots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap']
+        validSlots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3']
       };
     case 'mace':
     case 'axe':
     case 'sword':
       return twoHandedBases.has(baseName)
-        ? { category: cat, validSlots: ['Weapon 1', 'Weapon 1 Swap'] }
+        ? { category: cat, validSlots: ['Weapon 1', 'Weapon 1 Swap', 'Weapon 1 Set 3'] }
         : {
             category: cat,
-            validSlots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap']
+            validSlots: ['Weapon 1', 'Weapon 2', 'Weapon 1 Swap', 'Weapon 2 Swap', 'Weapon 1 Set 3', 'Weapon 2 Set 3']
           };
     case 'flask': {
       const lower = baseName.toLowerCase();

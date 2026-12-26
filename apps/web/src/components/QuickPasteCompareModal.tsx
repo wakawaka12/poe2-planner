@@ -81,6 +81,17 @@ export function QuickPasteCompareModal({
     return slotMap.has('Ring 3');
   }, [slotMap]);
 
+  const hasThirdWeaponSet = useMemo(() => {
+    return (
+      (calc?.state?.weaponSetCount ?? 2) >= 3 ||
+      slotMap.has('Weapon 1 Set 3') ||
+      slotMap.has('Weapon 2 Set 3')
+    );
+  }, [calc?.state?.weaponSetCount, slotMap]);
+
+  const defaultWeaponSet: 1 | 2 | 3 =
+    calc?.state?.defaultWeaponSet ?? (calc?.state?.useSecondWeaponSet ? 2 : 1);
+
   const allocatedJewelSockets = useMemo(() => {
     if (!calc?.state?.tree.nodes || !treeMeta?.nodes) return [];
     const socketIds = new Set(
@@ -151,7 +162,14 @@ export function QuickPasteCompareModal({
         const item = res.parsed;
         setParsed(item);
 
-        const decision = pickBestTargetSlot(item, '', 1, slotMap, hasThirdRing);
+        const decision = pickBestTargetSlot(
+          item,
+          '',
+          defaultWeaponSet,
+          slotMap,
+          hasThirdRing,
+          hasThirdWeaponSet
+        );
         if (item.isJewel) {
           return;
         }

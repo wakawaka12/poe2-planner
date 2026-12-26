@@ -262,9 +262,10 @@ export interface SkillGroupState {
   source?: string;
   set1?: boolean;
   set2?: boolean;
+  set3?: boolean;
   weaponSetLocked?: boolean;
   weaponSetForcedBoth?: boolean;
-  activeWeaponSet?: 1 | 2;
+  activeWeaponSet?: 1 | 2 | 3;
   includeInFullDPS?: boolean;
   groupCount?: number;
   gems: GemState[];
@@ -532,6 +533,7 @@ export interface PassivePointBudget {
   sharedUsed: number;
   weaponSet1Used: number;
   weaponSet2Used: number;
+  weaponSet3Used?: number;
   ascUsed: number;
   secondaryAscUsed: number;
   questPointsMax: number;
@@ -549,7 +551,9 @@ export interface BuildState {
   ascendClassNameZhTw?: string;
   level: number;
   mainSocketGroup: number;
-  activeWeaponSet?: 1 | 2;
+  activeWeaponSet?: 1 | 2 | 3;
+  defaultWeaponSet?: 1 | 2 | 3;
+  weaponSetCount?: 2 | 3;
   useSecondWeaponSet?: boolean;
   currentAnointName?: string;
   config?: BuildConfigState;
@@ -557,6 +561,7 @@ export interface BuildState {
     nodes: number[];
     weaponSet1Nodes: number[];
     weaponSet2Nodes: number[];
+    weaponSet3Nodes?: number[];
     alternateStartNodes?: number[];
     disconnectedAllowedNodes?: number[];
     freeAllocatedNodes?: number[];
@@ -573,15 +578,16 @@ export interface BuildMutations {
   ascendClassName?: string;
   mainSocketGroup?: number;
   mainActiveSkill?: { groupIndex: number; activeIndex: number };
-  setSkillWeaponSet?: { groupIndex: number; set1: boolean; set2: boolean };
+  setSkillWeaponSet?: { groupIndex: number; set1: boolean; set2: boolean; set3?: boolean };
   setSkillFullDps?: { groupIndex: number; includeInFullDPS?: boolean; groupCount?: number };
   anointAmulet?: { notableName: string | null };
-  activeWeaponSet?: 1 | 2;
+  activeWeaponSet?: 1 | 2 | 3;
   config?: Partial<BuildConfigState>;
   tree?: {
     nodes: number[];
     weaponSet1Nodes?: number[];
     weaponSet2Nodes?: number[];
+    weaponSet3Nodes?: number[];
   };
   toggleGroup?: { groupIndex: number; enabled: boolean };
   toggleGem?: { groupIndex: number; gemIndex: number; enabled: boolean };
