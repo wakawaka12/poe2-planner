@@ -5,11 +5,12 @@ Path of Exile 2 配装模拟器 —— 用 **国际服繁中词条** 做构筑�
 前端 React 18 + Vite + Tailwind 4，后端 Fastify BFF，计算内核直接跑 **Path of Building PoE2** 的 Lua 源码（无头 LuaJIT 常驻进程 + NDJSON 桥），并叠加一层简繁中文词典桥接，让简中玩家能用「闪电伤害 / 暗金 / 爆伤」这类社区黑话直接检索繁中词条。
 
 ### 核心能力与近期新增特性
-- **完整构筑导入与反向还原**：支持 PoB2 分享码 / XML、pobb.in & poe2db.tw 链接及官方 `.build` 文件反向导入（含跨初始点珠宝支持与天赋识别）。
-- **官方账号 OAuth 绑定与角色同步**：接入 GGG OAuth 2.1（PKCE），支持授权绑定官方账号并拉取角色构筑。
-- **双语装备文本解析与收益对比**：同时兼容国际服繁/简中 Ctrl+C 及英文交易市场复制文本，支持装备换装前 DPS/防御实时收益对比（`ItemCompareCard`）。
-- **伤害乘区拆解与边际收益分析**：针对主力/选中技能提供 Inc / More 乘区详拆与词缀提升测算（`DamageAnalysisCard`、`ConfigTabPanel`）。
-- **历史构筑与本地状态持久化**：服务端历史构筑增删改查、置顶与一键切换（`BuildHistoryDrawer`）；前端当前构筑自动保存至 `localStorage`，左右侧栏支持收起专注画布（快捷键 `[` / `]` / `\`）。
+- **PoE2 1.0 全量数据与中文映射**：升级至 PoB2 0.26.0 / `1_0` 天赋树与图集、最新繁中词典与 1.0 职业/升华中文映射；天赋图集已转 WebP 并启用预压缩 ETag 缓存。
+- **完整构筑导入与反向还原**：支持 PoB2 分享码 / XML、`pobb.in` / `poe2db.tw` / `pob.cool` 免装同步链接及官方 `.build` 文件反向导入（含跨初始点珠宝支持与天赋识别）。
+- **双语装备文本解析与全局试穿对比**：兼容国际服繁/简中 `Ctrl+C`、`Ctrl+Alt+C` 高级词缀区间与英文交易市场文本，支持剪贴板自动识别与全局 `Ctrl+V` 换装前 DPS/防御实时对比（`ItemCompareCard`）。
+- **伤害乘区拆解与高阶收益分析**：提供 Inc / More 乘区详拆、多技能 Full DPS、五维一击线体检、周边天赋边际收益、珠宝半径圆环排行及项链涂油 Top 15 排行。
+- **第三套武器（WS3）全链路**：打通决斗者 Master at Arms 第三套武器槽位与相关 UI。
+- **短链分享、历史构筑与移动端适配**：支持短链分享（`/api/shares`）、按设备/浏览器隔离的历史构筑管理（`BuildHistoryDrawer`）、`localStorage` 自动保存、侧栏折叠（快捷键 `[` / `]` / `\`）及手机端响应式 4 Tab 底部导航。
 
 ---
 
@@ -98,9 +99,9 @@ pwsh -File scripts/bootstrap.ps1
 
 ```powershell
 git clone https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2.git vendor/PathOfBuilding-PoE2
-git -C vendor/PathOfBuilding-PoE2 checkout 601768bd105869618c3d6581b883e5d7aeec91b2
+git -C vendor/PathOfBuilding-PoE2 checkout 3d6df1a6600976d50131baa5698e606f31e51db5
 git clone https://github.com/chesler410/poe2-build-forge.git vendor/poe2-build-forge
-git -C vendor/poe2-build-forge checkout 959f1f632ca705c52a40ada22d410221c7d787b3
+git -C vendor/poe2-build-forge checkout 689b38b714d91d89f4b73ff818b14d047ffd78c8
 ```
 
 ### 2. 准备 LuaJIT
@@ -147,7 +148,9 @@ Vite 把 `/api` 反代到 3100。打开 5173 就能用。
 ### 5. 验收
 
 ```powershell
-pnpm verify:m1        # 检索 / 装备解析 / 计算 / 导出 四段端到端断言
+pnpm typecheck          # 全量 workspace TypeScript 类型检查
+pnpm verify:m1          # 检索 / 装备解析 / 计算 / 导出 四段端到端断言
+pnpm verify:regression  # 回归测试集
 ```
 
 ## HTTP 接口
@@ -160,17 +163,21 @@ pnpm verify:m1        # 检索 / 装备解析 / 计算 / 导出 四段端到端�
 | GET | `/api/meta/uniques` | 传奇装备模板（按槽位归类） |
 | GET | `/api/meta/jewels` | 传奇珠宝模板 |
 | GET | `/api/meta/runes` | 符文 / 灵魂核心及其可镶嵌槽位 |
+| GET | `/api/meta/item-bases` | 装备基底元数据（含基底词缀与自带技能汉化） |
+| GET | `/api/meta/item-mods` | 指定基底的词缀池（`?baseName=`） |
+| GET | `/api/assets/tree-icons-*.webp` / `.png` | 天赋树雪碧图集（active / disabled） |
 | GET | `/api/sample` | 内置示例构筑的计算结果 |
 | GET | `/api/blank` | 空白构筑（1 级，Spark） |
-| POST | `/api/import` | 接受 PoB2 分享码 / XML / `.build` / pobb.in、poe2db.tw 链接 |
+| POST | `/api/import` | 接受 PoB2 分享码 / XML / `.build` / `pobb.in`、`poe2db.tw`、`pob.cool` 链接 |
 | POST | `/api/calc/mutate` | 对 XML 施加一次变更并重算 |
 | POST | `/api/calc/analysis` | 主力技能 Inc/More 伤害乘区拆解与词缀提升测算 |
 | POST | `/api/calc/node-power` | 周边天赋节点 DPS/EHP 边际收益计算 |
-| POST | `/api/items/parse-zhtw` | 解析国际服繁/简中或英文市集装备文本 |
+| POST | `/api/calc/anoints` | 项链涂油 Top 15 收益排行 |
+| POST | `/api/items/parse-zhtw` | 解析国际服繁/简中（含 `Ctrl+Alt+C`）或英文市集装备文本 |
 | POST | `/api/items/compare` | 候选装备穿戴前 DPS/防御差异对比 |
 | POST | `/api/export` | 导出 `.build` / `.xml` / PoB2 分享码 |
+| POST/GET | `/api/shares` / `/api/shares/:code` | 创建与读取短链构筑分享 |
 | GET/POST/PATCH/DELETE | `/api/history` | 历史构筑存储、置顶、删除与 `/api/history/:id/load` 一键切换 |
-| GET/POST | `/api/auth/poe/*` & `/api/account/*` | GGG OAuth 2.1 绑定解绑与官方角色同步导入 |
 | GET | `/api/assets/icon?u=` | GGG CDN 图标代理 + 本地磁盘缓存（严格白名单） |
 
 `/api/assets/icon` 只允许 `https://web.poecdn.com`，按 URL 的 SHA-256 落盘到 `data/cache/icons/`，避免开放代理与 SSRF。
@@ -184,7 +191,7 @@ pnpm verify:m1        # 检索 / 装备解析 / 计算 / 导出 四段端到端�
    - 本地或构建机执行 `pnpm --filter @poe2-planner/web build` 生成 `apps/web/dist/`，由 Nginx 托管静态资源并将 `/api/` 反向代理至 Fastify（默认 `127.0.0.1:3100`）。
 3. **Systemd 守护后端**：
    - 显式设置 `POB_LUAJIT_BIN=/usr/bin/luajit`、`HOST=127.0.0.1`、`PORT=3100`，通过 `node_modules/.bin/tsx apps/server/src/index.ts` 启动（建议配置 `MemoryMax` 与 `Restart=on-failure`）。
-   - 如需开启 GGG 官方账号 OAuth，在根目录 `.env` 中参考 `.env.example` 填写凭证与线上 `POE_OAUTH_REDIRECT_URI`。
+   - 其他超时阈值可在根目录 `.env` 中参考 `.env.example` 配置（`POB_STARTUP_TIMEOUT_MS`、`POB_REQUEST_TIMEOUT_MS`、`POB_BATCH_TIMEOUT_MS`）。
 
 ## 一些实现取舍
 

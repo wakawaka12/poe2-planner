@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  typecheck-and-build:
+    name: Typecheck & Web Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 9
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - name: Fetch pinned poe2-build-forge
+        run: |
+          mkdir -p vendor
+          git clone https://github.com/chesler410/poe2-build-forge.git vendor/poe2-build-forge
+          git -C vendor/poe2-build-forge checkout 689b38b714d91d89f4b73ff818b14d047ffd78c8
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Build poe2-build-forge packages
+        run: pnpm build:forge
+
+      - name: Run workspace typecheck
+        run: pnpm -r typecheck
+
+      - name: Build web app
+        run: pnpm --filter @poe2-planner/web build
+
+  secret-scan:
+    name: Secret & Credential Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Run gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        continue-on-error: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
